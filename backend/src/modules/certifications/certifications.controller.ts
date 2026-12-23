@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CertificationsService } from './certifications.service';
 import { CatalogQueryDto } from './dto/catalog-query.dto';
-import { CreateCertificationDto, UpdateCertificationDto } from './dto/create-certification.dto';
+import { CreateCertificationDto, SetPublicationDto, UpdateCertificationDto } from './dto/create-certification.dto';
 import { AdminOnlyGuard } from './admin-only.guard';
 
 @Controller('certifications')
@@ -26,7 +26,7 @@ export class CertificationsController {
 
   @Patch(':id/publication')
   @UseGuards(AdminOnlyGuard)
-  setPublished(@Param('id', new ParseUUIDPipe()) id: string, @Body('published') published: boolean) {
-    return this.certifications.setPublished(id, published);
+  setPublished(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: SetPublicationDto) {
+    return this.certifications.setPublished(id, dto.published);
   }
 }

@@ -1,6 +1,6 @@
 import {
-  IsEnum, IsInt, IsISO31661Alpha2, IsOptional, IsString, IsUrl,
-  Matches, Max, MaxLength, Min, ValidateIf,
+  IsBoolean, IsEnum, IsInt, IsOptional, IsString, Matches,
+  Max, MaxLength, Min, ValidateIf,
 } from 'class-validator';
 
 export enum FreeSelectionModeDto { DEFAULT_FIRST_N = 'DEFAULT_FIRST_N', CURATED = 'CURATED' }
@@ -34,7 +34,11 @@ export class UpdateCertificationDto {
   @IsOptional() @IsInt() @Min(0) @Max(100000) freeQuestionQuota?: number;
   @IsOptional() @IsEnum(FreeSelectionModeDto) freeSelectionMode?: FreeSelectionModeDto;
   @IsOptional() @IsInt() @Min(0) completePriceMinor?: number;
-  @ValidateIf((o) => o.currency !== undefined)
-  @IsString() @Matches(/^[A-Z]{3}$/) currency?: string;
+  @IsOptional() @IsString() @Matches(/^[A-Z]{3}$/) currency?: string;
   @IsOptional() @IsEnum(AvailabilityModeDto) availabilityMode?: AvailabilityModeDto;
+}
+
+export class SetPublicationDto {
+  @IsBoolean()
+  published!: boolean;
 }
