@@ -1,6 +1,6 @@
 # Data Model — Certification Hub
 
-**Version:** 0.1  
+**Version:** 0.2  
 **Status:** Proposed MVP relational model  
 **Database:** PostgreSQL
 
@@ -8,8 +8,8 @@
 
 - Multi-certification: no certification-specific hardcoding.
 - Imported question banks are isolated from future AI-generated content.
-- Source PDFs and published content packages are versioned and traceable.
-- Free access is configured per certification; complete access requires a verified purchase or fulfilled preorder.
+- Each certification exposes one current published question bank; previous packages are retained internally only where needed for audit/session consistency, never as selectable user versions.
+- Free access is configured per certification; complete access requires a verified purchase or fulfilled preorder and expires six months after purchase.
 - Payment state and preorder fulfilment state are separate.
 - Only reviewed and explicitly published content is visible to candidates.
 - Store timestamps in UTC using timestamptz.
@@ -88,7 +88,7 @@ A versioned snapshot of a certification's imported question bank.
 - published_by FK users NULL
 - created_at, approved_at, published_at
 - UNIQUE (certification_id, version_label)
-- Enforce at most one current published package per certification.
+- Exactly one current published package is exposed per certification. Publishing a replacement makes the previous package unavailable to candidates.
 
 ### source_documents
 - id UUID PK
@@ -188,6 +188,7 @@ Only explanations present in the supplied source or explicitly entered and appro
 - provider_checkout_id TEXT UNIQUE NULL
 - provider_payment_id TEXT UNIQUE NULL
 - content_package_id FK content_packages NULL
+- access_expires_at TIMESTAMPTZ NULL (set to paid_at + 6 calendar months for completed purchases/preorders)
 - promised_delivery_start DATE NULL
 - promised_delivery_end DATE NULL
 - paid_at, delivered_at, cancelled_at, refunded_at
@@ -221,13 +222,15 @@ Only explanations present in the supplied source or explicitly entered and appro
 - certification_id FK certifications
 - entitlement_type: COMPLETE_QUESTION_BANK
 - source_order_id FK orders NULL
-- content_package_id FK content_packages NULL
+- content_package_id FK content_packages NULL (informational at grant time; access resolves to the certification's current published package)
 - status: PENDING, ACTIVE, REVOKED, EXPIRED
-- granted_at, revoked_at, created_at, updated_at
-- Use a uniqueness rule to prevent duplicate active grants for the same user/certification/order.
-- A preorder entitlement remains PENDING until the bank is published and fulfilment succeeds.
+- granted_at, expires_at, revoked_at, created_at, updated_at
+- A complete entitlement is ACTIVE only after verified payment and successful fulfilment where applicable.
+- Set expires_at to exactly six calendar months after the successful purchase/payment date. Expire access automatically at that instant.
+- An entitlement grants access to the certification's current published package, not a frozen purchased version. When the current package changes, active purchasers automatically see the latest package.
+- Prevent duplicate active grants for the same user/certification/order; multiple purchases may extend access only through a new purchase policy explicitly defined by the business.
 
-Free access is derived from the configured quota and ordered published questions; it is not a paid entitlement.
+Free access is derived from the configured quota and ordered published questions; it is not a paid entitlement. Default selection is the first N questions across the certification's imported PDF bank. Admin may override this with an explicit per-certification curated selection. Store the selected question IDs/order or a deterministic selection rule, and validate it whenever a new bank is published.
 
 ## 7. Practice, exams and progress
 
@@ -316,11 +319,11 @@ Audit uploads, extraction corrections, approvals, publications, entitlement gran
 ## 10. Business invariants
 
 1. Free quota cannot be negative and applies to a deterministic subset of published questions in the active package.
-2. Changing the active package must not alter an in-progress session; sessions freeze package, question IDs and order.
+2. A certification has one current published package. Publishing a replacement switches all candidate access to the new package; historical packages are not user-selectable. An already-started session may retain its frozen question IDs/order until completion for consistency.
 3. Complete access is activated only after verified payment and, for preorders, successful publication/fulfilment.
-4. Refund/cancellation revokes or suspends the related entitlement according to the disclosed policy.
+4. Only an unfulfillable paid preorder may be refunded under the MVP policy. A successful preorder refund immediately revokes the associated complete entitlement. Ordinary completed purchases are non-refundable under the product policy, subject to mandatory consumer law.
 5. Complete PDF export requires an active complete entitlement.
-6. PDF exports are bound to a specific content package version.
+6. PDF exports use the current published package at generation time and require an unexpired active entitlement for complete scope.
 7. A package cannot be published with unresolved blocking review errors.
 8. Questions must have valid question type and required answer structure before publication.
 9. Payment status and fulfilment status are independent.
@@ -345,11 +348,16 @@ Future AI questions must not share the imported dump_questions table.
 - Use row locks or optimistic concurrency for order and package state transitions.
 - Keep PDF binaries in Blob Storage, never PostgreSQL.
 
-## 13. Decisions to resolve before physical migrations
+## 13. Decisions resolved for physical migrations
 
-- Does a purchase grant lifetime access to the purchased package or later versions?
-- Do refunds always revoke access? How are partial refunds handled?
-- Is the free subset the first N questions or an admin-curated selection?
+- One current published bank per certification. Previous banks are not exposed as user-selectable versions; publishing a replacement makes it the bank all users see.
+- A complete purchase grants access to the latest current bank for six calendar months from payment. At expiry, the user must purchase again.
+- Default free selection is the first N questions across all PDFs for that certification. Admin can configure a curated question selection per certification.
+- Refunds are limited to paid preorders that cannot be fulfilled. A successful refund immediately revokes complete access. No ordinary purchase refunds are offered, subject to mandatory consumer law.
+
+## 14. Remaining decisions before physical migrations
+
+- How are figures/images embedded in questions stored and versioned?
 - How are figures/images embedded in questions stored and versioned?
 - Are explanations single-language or localized?
 - Which authentication provider and identity mapping are used?
