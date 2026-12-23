@@ -119,7 +119,9 @@ npm --prefix backend run prisma:migrate:deploy
 docker compose exec -T postgres psql -U postgres -d certification_hub_migration_test -v ON_ERROR_STOP=1 < prisma/verify-migration.sql
 ```
 
-`prisma/verify-migration.sql` is the automated catalog check used by this procedure. The test database can be removed afterward with `docker compose exec -T postgres psql -U postgres -d postgres -c "DROP DATABASE certification_hub_migration_test WITH (FORCE)"`.
+`prisma/verify-migration.sql` is the automated catalog check used by this procedure, including the composite foreign keys and exact partial-index definition. The test database can be removed afterward with `docker compose exec -T postgres psql -U postgres -d postgres -c "DROP DATABASE certification_hub_migration_test WITH (FORCE)"`.
+
+Before approving this foundation, also run `npm --prefix backend run prisma:validate` and `npm --prefix backend run prisma:generate`. On a disposable database, exercise rejected cross-certification selections, mismatched question/batch packages, mismatched order/entitlement identities and refund currencies, as well as valid inserts and nullable source orders. Check that malformed or invalid partial indexes fail the catalog verification. When the services exist, test concurrent refund reservations, provider timeouts/replays and publication/selection races.
 
 ## Important application invariants
 

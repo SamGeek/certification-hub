@@ -1,6 +1,7 @@
 DO $$
 DECLARE
   missing_constraints TEXT;
+  missing_foreign_keys TEXT;
 BEGIN
   SELECT string_agg(expected.table_name || '.' || expected.constraint_name, ', ')
   INTO missing_constraints
@@ -29,6 +30,36 @@ BEGIN
 
   IF missing_constraints IS NOT NULL THEN
     RAISE EXCEPTION 'Missing or unvalidated check constraints: %', missing_constraints;
+  END IF;
+
+  SELECT string_agg(expected.constraint_name, ', ')
+  INTO missing_foreign_keys
+  FROM (VALUES
+    ('import_batches', 'import_batches_document_package_fkey', ARRAY['source_document_id', 'content_package_id'], 'source_documents', ARRAY['id', 'content_package_id']),
+    ('dump_questions', 'dump_questions_batch_package_fkey', ARRAY['import_batch_id', 'content_package_id'], 'import_batches', ARRAY['id', 'content_package_id']),
+    ('free_question_selections', 'free_selections_package_certification_fkey', ARRAY['content_package_id', 'certification_id'], 'content_packages', ARRAY['id', 'certification_id']),
+    ('free_question_selections', 'free_selections_question_package_fkey', ARRAY['question_id', 'content_package_id'], 'dump_questions', ARRAY['id', 'content_package_id']),
+    ('orders', 'orders_package_certification_fkey', ARRAY['content_package_id', 'certification_id'], 'content_packages', ARRAY['id', 'certification_id']),
+    ('refunds', 'refunds_order_currency_fkey', ARRAY['order_id', 'currency'], 'orders', ARRAY['id', 'currency']),
+    ('user_entitlements', 'entitlements_order_user_certification_fkey', ARRAY['source_order_id', 'user_id', 'certification_id'], 'orders', ARRAY['id', 'user_id', 'certification_id']),
+    ('user_entitlements', 'entitlements_package_certification_fkey', ARRAY['content_package_id', 'certification_id'], 'content_packages', ARRAY['id', 'certification_id'])
+  ) AS expected(table_name, constraint_name, source_columns, referenced_table, referenced_columns)
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint AS c
+    WHERE c.conrelid = to_regclass(format('public.%I', expected.table_name))
+      AND c.confrelid = to_regclass(format('public.%I', expected.referenced_table))
+      AND c.conname = expected.constraint_name
+      AND c.contype = 'f'
+      AND c.convalidated
+      AND ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, n)
+                JOIN pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.attnum ORDER BY k.n) = expected.source_columns
+      AND ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, n)
+                JOIN pg_attribute AS a ON a.attrelid = c.confrelid AND a.attnum = k.attnum ORDER BY k.n) = expected.referenced_columns
+  );
+
+  IF missing_foreign_keys IS NOT NULL THEN
+    RAISE EXCEPTION 'Missing, incorrect or unvalidated composite foreign keys: %', missing_foreign_keys;
   END IF;
 
   IF NOT EXISTS (
