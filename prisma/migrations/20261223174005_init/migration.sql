@@ -631,6 +631,8 @@ CREATE INDEX "refunds_created_by_idx" ON "refunds"("created_by");
 -- CreateIndex
 CREATE UNIQUE INDEX "user_entitlements_source_order_id_key" ON "user_entitlements"("source_order_id");
 
+CREATE UNIQUE INDEX "entitlements_order_user_certification_key" ON "user_entitlements"("source_order_id", "user_id", "certification_id");
+
 -- CreateIndex
 CREATE INDEX "user_entitlements_user_id_certification_id_status_expires_a_idx" ON "user_entitlements"("user_id", "certification_id", "status", "expires_at");
 

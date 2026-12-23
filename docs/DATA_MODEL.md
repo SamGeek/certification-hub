@@ -347,6 +347,7 @@ Future AI questions must not share the imported dump_questions table.
 - Index foreign keys and common catalogue/status filters.
 - Add indexes for published package lookup, question package/order, import batch/status, orders by user/status/deadline, entitlements by user/certification/status, sessions by user/date and exports by user/status/expiry.
 - The partial unique index allows at most one current published package per certification; it does not require one to exist.
+- The database does not limit active entitlements across separate orders; the entitlement service must serialize grants per user/certification and enforce the approved renewal policy.
 - Use transactions for publication, payment fulfilment and entitlement activation.
 - Use row locks or optimistic concurrency for order and package state transitions.
 - Serialize refund reservations and order transitions on the order row, including pending and succeeded refunds in the paid-amount ceiling; reconcile external provider outcomes. See `prisma/README.md` for the required service transaction and idempotency contracts.

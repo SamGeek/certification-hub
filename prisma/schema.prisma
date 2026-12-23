@@ -588,6 +588,7 @@ model UserEntitlement {
   sourceOrder      Order?            @relation(fields: [sourceOrderId, userId, certificationId], references: [id, userId, certificationId], onDelete: Restrict, map: "entitlements_order_user_certification_fkey")
   contentPackage   ContentPackage?   @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Restrict, map: "entitlements_package_certification_fkey")
 
+  @@unique([sourceOrderId, userId, certificationId], map: "entitlements_order_user_certification_key")
   @@index([userId, certificationId, status, expiresAt])
   @@index([contentPackageId])
   @@map("user_entitlements")

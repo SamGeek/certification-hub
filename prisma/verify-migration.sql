@@ -52,6 +52,7 @@ BEGIN
       AND c.conname = expected.constraint_name
       AND c.contype = 'f'
       AND c.convalidated
+      AND c.confdeltype = CASE WHEN expected.table_name IN ('import_batches', 'free_question_selections') THEN 'c'::"char" ELSE 'r'::"char" END
       AND ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, n)
                 JOIN pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.attnum ORDER BY k.n) = expected.source_columns
       AND ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, n)
@@ -60,6 +61,18 @@ BEGIN
 
   IF missing_foreign_keys IS NOT NULL THEN
     RAISE EXCEPTION 'Missing, incorrect or unvalidated composite foreign keys: %', missing_foreign_keys;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_index AS i
+    JOIN pg_attribute AS a ON a.attrelid = i.indrelid AND a.attname = 'source_order_id' AND NOT a.attisdropped
+    WHERE i.indrelid = to_regclass('public.user_entitlements')
+      AND i.indisunique AND i.indisvalid AND i.indisready
+      AND i.indnkeyatts = 1 AND i.indnatts = 1 AND i.indkey[0] = a.attnum
+      AND i.indpred IS NULL AND i.indexprs IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Missing or invalid unique source order index for entitlements';
   END IF;
 
   IF NOT EXISTS (
