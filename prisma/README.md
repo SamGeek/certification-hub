@@ -33,12 +33,6 @@ CREATE UNIQUE INDEX content_packages_one_published_per_certification
 ON content_packages (certification_id)
 WHERE status = 'PUBLISHED';
 
--- A question can only be selected as free for the certification it belongs to.
-ALTER TABLE free_question_selections
-ADD CONSTRAINT free_selection_question_certification_fk
-FOREIGN KEY (certification_id)
-REFERENCES certifications (id);
-
 -- Defensive numeric constraints.
 ALTER TABLE certifications
 ADD CONSTRAINT certifications_free_quota_nonnegative
