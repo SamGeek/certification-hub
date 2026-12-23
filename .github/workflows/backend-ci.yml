@@ -1,0 +1,46 @@
+name: Backend CI
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'prisma/**'
+      - '.github/workflows/backend-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'prisma/**'
+      - '.github/workflows/backend-ci.yml'
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package.json
+      - name: Install dependencies
+        working-directory: backend
+        run: npm install
+      - name: Generate Prisma Client
+        working-directory: backend
+        run: npm run prisma:generate
+      - name: Lint
+        working-directory: backend
+        run: npm run lint
+      - name: Build
+        working-directory: backend
+        run: npm run build
+      - name: Unit tests
+        working-directory: backend
+        run: npm test
+      - name: E2E tests
+        working-directory: backend
+        run: npm run test:e2e

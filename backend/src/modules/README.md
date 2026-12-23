@@ -19,4 +19,4 @@ Planned MVP modules:
 
 Keep controllers thin, put business rules in providers/services, and use Prisma only from the backend. Do not expose Prisma models directly as public API contracts. Add DTO validation to every write endpoint.
 
-The first scaffold intentionally contains only Prisma infrastructure and health checks; domain endpoints should be added with their authorization and tests rather than as placeholder CRUD routes.
+The certifications module exposes only published catalogue metadata. Its administrative write routes remain fail-closed until server-side Identity/RBAC is integrated, and do not expose question banks or entitlements.
