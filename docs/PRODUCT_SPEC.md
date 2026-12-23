@@ -1,7 +1,7 @@
 # Product Specification
 
 **Project:** Certification Hub  
-**Version:** 0.2  
+**Version:** 0.3  
 **Status:** Updated MVP baseline  
 **First certification:** GH-600  
 **Business model:** Freemium + one-time purchases + paid preorders
@@ -24,9 +24,10 @@ Two distinct content tracks are planned:
 
 ### Freemium and complete access
 - Free users can access the configured free question quota for each certification.
-- A one-time purchase grants access to the complete published question bank for that certification.
+- A purchase grants access to the certification's current complete question bank for six calendar months from payment. When the bank is updated, purchasers automatically access the latest published bank; older banks are not exposed. After six months, a new purchase is required.
 - The backend enforces access rights for questions, practice, exams and downloads.
 - Exact quotas and prices are configurable per certification.
+- Default free selection is the first N questions across all PDFs imported for that certification; admins can configure a curated free subset per certification.
 
 ### Bulk PDF import
 Administrators upload a PDF containing many questions; they must not enter questions one by one.
@@ -65,7 +66,7 @@ When free questions are available but the complete bank is not yet published, an
 - Publication activates the complete entitlement and triggers customer notification.
 - Track PREORDERED, PROCESSING, READY, DELIVERED, CANCELLED and REFUNDED fulfilment states; payment state is tracked separately.
 - Track promised delivery windows and flag overdue orders.
-- If the commitment cannot be met, inform the customer and apply the disclosed cancellation/refund policy. Refunds must be reflected in the payment and order records.
+- Refunds are limited to paid preorders that cannot be fulfilled. If a preorder cannot be completed, inform the customer and refund the payment; successful refund immediately revokes the related complete entitlement. Ordinary completed purchases are not refundable under the product policy, subject to mandatory consumer law.
 - Payment webhooks, entitlement activation and notifications must be idempotent.
 
 ### Candidate area
@@ -108,7 +109,10 @@ Question-specific comments with upvotes, moderation/reporting and sorting by hig
 - Imported questions are not generated or rewritten by generative AI.
 - Admin can review and approve batches before publication.
 - Free users can access and download only the free scope.
-- Complete purchasers can access and download the complete bank.
+- Complete purchasers can access and download the latest published bank for six months from payment, including any bank updates published during that period.
+- Expired access is revoked automatically and requires a new purchase.
+- Default free questions are the first N across all PDFs, with an admin override per certification.
+- A successfully refunded unfulfillable preorder immediately loses complete access; ordinary purchases are not refundable under the product policy.
 - PDF exports support all three answer/explanation options.
 - Customers can pay immediately for a preorder when the complete bank is unavailable.
 - Admin can fulfil a preorder by publishing the bank; entitlement activates and the customer is notified.
@@ -121,7 +125,7 @@ Question-specific comments with upvotes, moderation/reporting and sorting by hig
 - Exact free quotas and prices per certification.
 - Whether subscriptions will be offered after launch.
 - PDF parser/OCR provider, supported languages and representative layouts.
-- Content-version upgrade policy for previous purchasers.
+- Whether a purchase made before a bank is temporarily unpublished remains usable during a publication transition.
 - Detailed preorder cancellation/refund terms and escalation.
 - Final stack, authentication provider, email provider and Azure region.
 - Launch languages and markets.
