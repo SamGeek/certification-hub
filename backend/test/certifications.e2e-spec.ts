@@ -1,0 +1,60 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { CertificationsController } from '../src/modules/certifications/certifications.controller';
+import { CertificationsService } from '../src/modules/certifications/certifications.service';
+
+describe('Certifications API (e2e)', () => {
+  let app: INestApplication;
+  const service = {
+    findPublic: jest.fn().mockResolvedValue({ data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 0 } }),
+    findPublicBySlug: jest.fn().mockResolvedValue({ slug: 'gh-600', name: 'GH-600' }),
+    create: jest.fn(), update: jest.fn(), setPublished: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [CertificationsController],
+      providers: [
+        { provide: CertificationsService, useValue: service },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    await app.init();
+  });
+
+  afterAll(async () => app.close());
+  beforeEach(() => jest.clearAllMocks());
+
+  it('GET /api/certifications returns paginated public catalogue', async () => {
+    await request(app.getHttpServer()).get('/api/certifications?page=1&limit=20').expect(200)
+      .expect({ data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 0 } });
+    expect(service.findPublic).toHaveBeenCalledWith(expect.objectContaining({ page: 1, limit: 20 }));
+  });
+
+  it('GET /api/certifications/:slug returns a public detail', async () => {
+    await request(app.getHttpServer()).get('/api/certifications/gh-600').expect(200)
+      .expect({ slug: 'gh-600', name: 'GH-600' });
+  });
+
+  it('rejects invalid pagination input', async () => {
+    await request(app.getHttpServer()).get('/api/certifications?page=0').expect(400);
+  });
+
+  it('rejects unknown query parameters', async () => {
+    await request(app.getHttpServer()).get('/api/certifications?admin=true').expect(400);
+  });
+
+  it('rejects admin writes until server-side Identity/RBAC is integrated', async () => {
+    await request(app.getHttpServer()).post('/api/certifications').send({
+      providerId: 'provider', code: 'GH-600', slug: 'gh-600', name: 'GH-600', freeQuestionQuota: 10,
+    }).expect(403);
+  });
+
+  it('rejects updates without admin authorization', async () => {
+    await request(app.getHttpServer()).patch('/api/certifications/00000000-0000-4000-8000-000000000000')
+      .send({ name: 'New name' }).expect(403);
+  });
+});
