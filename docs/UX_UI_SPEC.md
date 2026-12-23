@@ -1,191 +1,156 @@
 # UX/UI Specification
 
 **Project:** Certification Hub  
-**Version:** 0.1  
-**Status:** Initial draft  
-**Reference product:** GH-600 preparation MVP  
-**Design approach:** Responsive, accessible, learning-focused SaaS
+**Version:** 0.2  
+**Status:** Updated MVP UX baseline  
+**Reference product:** Multi-certification platform, starting with GH-600
 
 ## 1. UX objectives
 
-- Help a new visitor understand the platform and start practicing quickly.
-- Make certification objectives, learning progress and access limits easy to understand.
-- Keep the exam experience focused and distraction-free.
-- Explain the value of Premium without interrupting learning.
-- Provide a simple administration experience for managing learning content.
+- Help visitors discover certifications and start with free questions.
+- Make free quota, complete purchase and preorder status explicit.
+- Make PDF export options clear before generation.
+- Keep imported questions distinct from future AI-generated practice.
+- Make bulk PDF import and review manageable for administrators.
 
-## 2. Primary user journeys
+## 2. Primary journeys
 
-### Visitor to first practice session
-1. Open the landing page.
-2. Browse the certification catalogue.
-3. Open the GH-600 certification page.
-4. Create an account or sign in.
-5. Start an available free practice quiz.
-6. View the score and explanations.
+### Free practice
+1. Browse the certification catalogue.
+2. Open a certification and review its free quota and complete-content availability.
+3. Sign up/sign in and start a free practice session.
+4. View results and permitted answer review.
 
-### Candidate taking a mock exam
-1. Open the certification dashboard.
-2. Select a mock exam.
-3. Review exam instructions and duration.
-4. Start the exam.
-5. Answer questions and navigate between them.
-6. Review unanswered questions.
-7. Submit the exam.
-8. View the score, explanations and topic-level performance.
+### Buy complete question bank
+1. Open certification details and compare free versus complete access.
+2. Start one-time hosted checkout.
+3. Complete payment.
+4. Return after verified payment and access the complete bank and PDF.
 
-### Free user considering Premium
-1. Encounter a clearly identified Premium feature or usage limit.
-2. See a concise comparison of Free and Premium.
-3. Open the checkout flow.
-4. Complete payment through the hosted payment provider.
-5. Return to the platform with access status refreshed.
+### Paid preorder
+1. Open a certification with free questions and complete content marked as preorder.
+2. Review scope, price, immediate payment requirement, 3–5 business-day delivery window and cancellation/refund terms.
+3. Pay immediately through hosted checkout.
+4. See confirmation and PREORDERED status.
+5. Track status updates.
+6. Receive notification when the complete bank is published and access is activated.
 
-### Administrator managing content
-1. Sign in with an administrator account.
-2. Open the administration area.
-3. Select a certification and exam domain.
-4. Create or edit questions, answer options and explanations.
-5. Preview and validate the content.
-6. Publish the approved content.
+### Download PDF
+1. Select certification and free or complete scope.
+2. Complete scope is available only when the user has the appropriate entitlement.
+3. Choose questions only, questions + answers, or questions + answers + explanations.
+4. Preview selection, generate and download.
 
-## 3. Screens for the first Figma prototype
+### Admin imports a question bank
+1. Create/select certification and content package.
+2. Upload the PDF containing many questions.
+3. Review extraction progress, page references, confidence and warnings.
+4. Correct extraction structure/transcription errors in bulk.
+5. Approve and publish the version.
+6. Monitor paid preorders and fulfil them by publishing the complete bank.
 
-### Public and account screens
-- Landing page.
-- Certification catalogue.
-- Certification detail page.
-- Sign-up.
-- Sign-in.
+## 3. MVP screens
 
-### Candidate screens
-- Candidate dashboard.
-- Practice quiz.
-- Mock exam instructions.
-- Mock exam session.
-- Exam results and answer review.
-- Progress history.
-- Pricing and plan comparison.
-- Account and subscription settings.
+### Public/account
+- Landing page and multi-certification catalogue.
+- Certification detail with free quota, complete offer and preorder state.
+- Sign-up/sign-in.
+- Free-versus-complete comparison.
+- Hosted checkout handoff and payment result.
 
-### Administration screens
+### Candidate
+- Dashboard, practice quiz, mock exam instructions/session, results and progress history.
+- PDF export configuration and download state.
+- Purchases, entitlements and preorder status/delivery updates.
+
+### Administration
 - Admin dashboard.
-- Certification list and editor.
-- Exam-domain management.
-- Question list and editor.
-- Question preview and publication status.
+- Certification create/edit and domain management.
+- PDF upload, import batch list, extraction progress and warnings.
+- Bulk extraction review/correction and publication.
+- Content version management.
+- Orders, preorder queue, fulfilment and refund state.
+- User/entitlement lookup.
 
 ## 4. Screen requirements
 
-### Landing page
-- Clear value proposition and primary call to action.
-- Featured certification(s).
-- How the platform works.
-- Free versus Premium summary.
-- Trust and content-quality messaging.
-
-### Certification catalogue
-- Search and filter by provider, topic and level.
-- Certification cards with title, short description and access indicator.
-- Clear empty and loading states.
-
-### Certification detail
-- Certification overview and published exam objectives.
-- Available practice modes.
-- Free and Premium access indicators.
-- Primary action to start practicing.
+### Catalogue and certification detail
+- Search/filter by provider, topic and level.
+- Show free question count and complete availability.
+- Distinguish available, free-only, complete-for-sale and preorder.
+- For preorders, show price, immediate charge, 3–5 business-day delivery window and cancellation/refund terms before checkout.
 
 ### Candidate dashboard
-- Continue learning action.
-- Recent attempts.
-- Progress by exam domain.
-- Available certifications.
-- Clear Premium status, if applicable.
+- Continue learning, recent attempts and progress by domain.
+- Certification access and purchase status.
+- Purchase history and preorder status.
+- Clear distinction between free and complete entitlements.
 
-### Quiz and mock exam
-- One question presented clearly at a time.
-- Visible question progress.
-- Clear single-choice or multiple-choice interaction.
-- Previous/next navigation where appropriate.
-- Save answer state while navigating.
+### Practice and mock exams
+- One question at a time, progress, answer selection and navigation.
 - Timer and submission confirmation for timed exams.
-- Keyboard-accessible controls.
-- No answer explanations revealed before submission in mock-exam mode.
+- Faithfully present imported wording and answer options.
+- Do not reveal explanations during an active mock exam unless configured for practice mode.
 
-### Results
-- Overall score and completion summary.
-- Correct, incorrect and unanswered counts.
-- Topic/domain breakdown.
-- Review of each question with explanation.
-- Suggested next learning action.
+### PDF export
+- Select free or complete scope; complete requires entitlement.
+- Choose one of three formats: questions only; questions + answers; questions + answers + explanations.
+- Explain that missing supplied explanations cannot be generated for imported content.
+- Show export summary and generation/download/error states.
 
-### Pricing and checkout
-- Simple Free and Premium comparison.
-- Transparent price, billing period and renewal terms.
-- Hosted payment page; do not collect or store card details directly.
-- Clear success, cancellation and payment-error states.
+### Preorder and checkout
+- State clearly that payment is taken immediately.
+- Display scope, price, delivery window and cancellation/refund terms before payment.
+- Confirmation shows order reference and status.
+- Candidate area displays processing, ready, delivered, cancelled or refunded updates.
 
-### Administration
-- Searchable and filterable content lists.
-- Explicit draft, review and published states.
-- Preview before publication.
-- Destructive actions require confirmation.
+### Administration: import
+- Upload one or more PDFs against a selected certification/content version.
+- Show filename, checksum, upload date and processing state.
+- Show page references, confidence and extraction warnings.
+- Allow bulk review and targeted corrections; do not require manual re-entry of every question.
+- Require explicit approval before publication.
 
-## 5. Visual direction
+### Administration: certifications and orders
+- Configure free quota, complete price, availability and preorder enablement per certification.
+- Filter preorder orders by status and age.
+- Show promised delivery window and flag overdue orders.
+- Confirm fulfilment and refund actions; retain audit history.
 
-Use a modern, professional learning-platform aesthetic:
-- Clean layouts with generous spacing.
-- Neutral backgrounds and strong text contrast.
-- One primary accent color, chosen during visual exploration.
-- Consistent typography and spacing scale.
-- Simple icons and restrained use of decorative elements.
-- Certification cards and progress visualizations that remain readable on mobile.
+## 5. Future-phase screens (not MVP)
 
-Do not imitate Microsoft or GitHub branding in a way that suggests official endorsement. Use product names only to identify certification topics.
+### AI-generated training
+Separate entry point and question experience, explicitly labelled AI-generated and never mixed with imported question banks.
 
-## 6. Responsive behavior
+### Community discussions
+Question-specific comments, upvotes, moderation/reporting and sorting by highest vote count. Official answers/explanations remain visually distinct from community opinions.
 
-Design for:
-- Desktop: full dashboard and administration layouts.
-- Tablet: adaptive navigation and two-column layouts where useful.
-- Mobile: single-column content, compact navigation and touch-friendly controls.
+## 6. Visual direction and accessibility
 
-The exam interface must remain usable on narrow screens without horizontal scrolling.
+- Modern professional learning-platform aesthetic, clean layouts and generous spacing.
+- Neutral backgrounds, strong contrast and restrained accent colors.
+- Clear status treatments for free, complete, preorder, processing and delivered.
+- Do not imitate Microsoft/GitHub branding or imply official endorsement.
+- Responsive desktop, tablet and mobile layouts.
+- Target WCAG 2.2 AA: keyboard focus, sufficient contrast, labels, accessible errors and no color-only status communication.
+- Define loading, empty, success, error, disabled, selected, submitted, payment pending, preorder processing, delivered, cancelled and refunded states.
 
-## 7. Accessibility and interaction states
+## 7. Figma deliverables
 
-Design for WCAG 2.2 AA as the target:
-- Sufficient color contrast.
-- Visible keyboard focus.
-- Labels and instructions for form controls.
-- Do not rely on color alone to communicate status.
-- Accessible validation and error messages.
+1. Foundations page for colors, typography, spacing and tokens.
+2. Components page for buttons, inputs, cards, navigation, badges and quiz controls.
+3. Wireframes page for MVP screens.
+4. Prototype page linking key journeys.
 
-Define states for loading, empty, success, error, disabled, selected, submitted and expired sessions.
+Validate structure and journeys before investing in high-fidelity visual design.
 
-## 8. Figma deliverables
+## 8. Prototype acceptance criteria
 
-Create:
-1. A page named **Foundations** for colors, typography, spacing, icons and design tokens.
-2. A page named **Components** for buttons, inputs, cards, navigation, badges, quiz controls and feedback states.
-3. A page named **Wireframes** for the MVP screens.
-4. A page named **Prototype** linking the key user journeys.
-
-Start with low-fidelity wireframes. Validate the structure and journeys before investing in high-fidelity visual design.
-
-## 9. Prototype acceptance criteria
-
-- The visitor can navigate from landing page to GH-600 details.
-- A candidate can follow the quiz flow from start to results.
-- The Free-to-Premium journey is understandable.
-- The administrator can navigate the question-management flow.
-- Desktop and mobile layouts are represented.
-- Main interaction, loading and error states are documented.
-
-## 10. Open design decisions
-
-- Product name and visual identity.
-- Final color palette and typography.
-- Navigation structure.
-- Exact Free/Premium limits and paywall placement.
-- Whether the first prototype uses French, English or both.
+- Visitor understands multiple certifications and each free quota.
+- Candidate can practice free questions and take a timed mock exam.
+- Free-to-complete purchase is clear.
+- Preorder flow clearly states immediate payment and delivery terms.
+- Candidate can track preorder status.
+- PDF export offers all three content options and respects entitlements.
+- Admin can create a certification and import/review/publish a multi-question PDF.
+- Desktop and mobile layouts and key error/payment states are represented.
