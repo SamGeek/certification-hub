@@ -1,7 +1,7 @@
 # Technical Architecture
 
 **Project:** Certification Hub  
-**Version:** 0.1  
+**Version:** 0.2  
 **Status:** Proposed architecture baseline  
 **MVP:** Multi-certification question-bank platform, starting with GH-600
 
@@ -9,7 +9,7 @@
 
 - Support multiple certifications from day one without one application per certification.
 - Bulk-import PDF question banks without generative-AI processing.
-- Enforce free, complete-purchase and preorder entitlements server-side.
+- Enforce free access rules and six-month complete-purchase/preorder entitlements server-side; active purchasers always resolve to the current bank.
 - Generate customized PDF exports securely.
 - Isolate future AI-generated training and community features.
 - Start with a modular monolith to keep MVP complexity manageable.
@@ -117,9 +117,11 @@ Do not use a shared generic question table for imported and future AI-generated 
 ## 7. Access, purchase and preorder model
 
 Each certification has its own free quota and complete-content offer.
-- Free entitlement grants only the configured free subset.
-- Verified complete purchase grants full access according to the package/version policy.
-- Backend checks every protected question, practice, exam and PDF request.
+- Free access grants the configured free subset. By default this is the first N questions across all PDFs for the certification; admin can override the selection per certification.
+- Verified complete purchase grants access to the latest current published bank for six calendar months from payment.
+- Publishing a new bank switches all active purchasers to that latest bank; previous banks are not user-selectable.
+- Access expires automatically after six months and requires a new purchase.
+- Backend checks expiry and access rights for every protected question, practice, exam and PDF request.
 - Do not send premium question data to clients without entitlement.
 
 ### Paid preorder lifecycle
@@ -128,7 +130,7 @@ Each certification has its own free quota and complete-content offer.
 3. Verified webhook records payment and creates/updates a paid preorder.
 4. Admin processes PDF import, validates and publishes the full bank.
 5. Publication activates the complete entitlement, marks fulfilment delivered and sends notification.
-6. If delayed or impossible, flag the order, inform customer and apply the disclosed cancellation/refund policy.
+6. If an order cannot be fulfilled, flag it and inform the customer. Refunds are limited to unfulfillable paid preorders; a successful refund immediately revokes the related complete entitlement. Ordinary completed purchases are non-refundable under the product policy, subject to mandatory consumer law.
 
 Suggested fulfilment states: PREORDERED, PROCESSING, READY, DELIVERED, CANCELLED, REFUNDED. Keep payment state separate from fulfilment state. Use idempotency keys and unique provider event IDs to prevent duplicate orders, entitlements, refunds and notifications. Track and flag overdue delivery commitments.
 
@@ -179,7 +181,7 @@ Separate comments and votes attached to a question. Sort by positive vote count 
 
 - Exact PDF parser and OCR provider after reviewing representative source PDFs.
 - Supported languages, PDF layouts, file-size/page limits and worker scaling.
-- Content-version upgrade policy for prior purchasers.
+- How to handle temporary gaps while a replacement bank is being reviewed/published.
 - Email provider and notification guarantees.
 - Exact free quotas, prices and preorder refund/escalation rules.
 - Authentication provider, Azure region and launch markets.
