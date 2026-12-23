@@ -76,4 +76,4 @@ The application must additionally validate that each curated free question belon
 
 ## Local development environment
 
-Set `DATABASE_URL` to a PostgreSQL connection string. The database role must be allowed to create the `citext` extension because user email addresses use PostgreSQL CITEXT.
+Set `DATABASE_URL` to a PostgreSQL connection string. User email addresses are stored in a unique VARCHAR column. The API must normalize email addresses to lowercase before insert/update and lookup to ensure consistent identity matching.
