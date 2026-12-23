@@ -53,10 +53,19 @@ describe('Certifications API (e2e)', () => {
     await request(app.getHttpServer()).post('/api/certifications').send({
       providerId: 'provider', code: 'GH-600', slug: 'gh-600', name: 'GH-600', freeQuestionQuota: 10,
     }).expect(403);
+    expect(service.create).not.toHaveBeenCalled();
   });
 
   it('rejects updates without admin authorization', async () => {
     await request(app.getHttpServer()).patch('/api/certifications/00000000-0000-4000-8000-000000000000')
       .send({ name: 'New name' }).expect(403);
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects publication changes without admin authorization', async () => {
+    await request(app.getHttpServer())
+      .patch('/api/certifications/00000000-0000-4000-8000-000000000000/publication')
+      .send({ status: 'PUBLISHED' }).expect(403);
+    expect(service.setPublished).not.toHaveBeenCalled();
   });
 });
