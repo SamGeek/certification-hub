@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  ApiError,
+  getCertification,
+  searchCertifications,
+  submitAdminMutation,
+} from "../lib/api";
+import type { CatalogueQuery } from "../lib/api";
+import { formatPrice } from "../lib/format-price";
+import { CatalogueResults } from "../app/components/CatalogueResults";
+import {
+  CatalogueEmptyState,
+  CatalogueErrorState,
+  CatalogueLoadingState,
+} from "../app/components/CatalogueState";
+
+const certification = {
+  id: "cert-1",
+  code: "AZ-900",
+  slug: "azure-fundamentals",
+  name: "Azure Fundamentals",
+  description: "Certification introduction.",
+  level: "fundamentals",
+  freeQuestionQuota: 25,
+  completePriceMinor: "123456",
+  currency: "USD",
+  availabilityMode: "FREE_ONLY",
+  publishedAt: "2026-01-02T00:00:00.000Z",
+  provider: { code: "microsoft", name: "Microsoft" },
+};
+
+async function withApi(
+  fetchImplementation: typeof fetch,
+  run: () => Promise<void>,
+): Promise<void> {
+  const previousBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const previousFetch = globalThis.fetch;
+  process.env.NEXT_PUBLIC_API_BASE_URL = "https://catalog.example.test/";
+  globalThis.fetch = fetchImplementation;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBaseUrl === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    else process.env.NEXT_PUBLIC_API_BASE_URL = previousBaseUrl;
+  }
+}
+
+test("catalogue sends backend search, filter and pagination parameters", async () => {
+  await withApi(async (url, options) => {
+    const requestUrl = url instanceof URL ? url : new URL(url.toString());
+    assert.equal(
+      requestUrl.href,
+      "https://catalog.example.test/api/certifications?page=2&limit=12&q=azure+fundamentals&provider=microsoft&level=associate&sortOrder=ASC",
+    );
+    assert.equal(options?.cache, "no-store");
+    return Response.json({ data: [certification], meta: { page: 2, limit: 12, total: 13, totalPages: 2 } });
+  }, async () => {
+    const query = {
+      page: 2,
+      limit: 12,
+      q: "azure fundamentals",
+      provider: "microsoft",
+      level: "associate",
+      sortOrder: "ASC",
+    } satisfies CatalogueQuery;
+    const result = await searchCertifications(query);
+    assert.equal(result.data[0].slug, "azure-fundamentals");
+    assert.equal(result.meta.totalPages, 2);
+  });
+});
+
+test("rendered catalogue includes certification navigation and pagination preserving filters", () => {
+  const markup = renderToStaticMarkup(
+    <CatalogueResults
+      records={[certification]}
+      meta={{ page: 2, limit: 12, total: 13, totalPages: 2 }}
+      page={2}
+      query={{ q: "azure", provider: "microsoft", level: "associate" }}
+    />,
+  );
+  assert.match(markup, /Azure Fundamentals/);
+  assert.match(markup, /href="\/certifications\/azure-fundamentals"/);
+  assert.match(markup, /Page 2 sur 2/);
+  assert.match(markup, /href="\/\?q=azure&amp;provider=microsoft&amp;level=associate&amp;page=1"/);
+  assert.match(markup, /Quota gratuit : 25/);
+});
+
+test("catalogue loading, empty, error and retry states are announced accessibly", () => {
+  const loading = renderToStaticMarkup(<CatalogueLoadingState />);
+  const empty = renderToStaticMarkup(<CatalogueEmptyState hasFilters={false} />);
+  const noResults = renderToStaticMarkup(<CatalogueEmptyState hasFilters />);
+  const error = renderToStaticMarkup(<CatalogueErrorState
+    message="The catalogue API could not be reached"
+    retryHref="/?q=azure&page=2"
+  />);
+  assert.match(loading, /role="status"/);
+  assert.match(loading, /Chargement du catalogue/);
+  assert.match(empty, /Le catalogue est vide/);
+  assert.match(noResults, /Aucun résultat/);
+  assert.match(error, /role="alert"/);
+  assert.match(error, /href="\/\?q=azure&amp;page=2"/);
+  assert.match(error, /Réessayer/);
+});
+
+test("only documented public certification fields are exposed from API responses", async () => {
+  await withApi(async () => Response.json({
+    ...certification,
+    questions: [{ prompt: "premium question" }],
+    answers: ["premium answer"],
+    explanation: "premium explanation",
+    fileUrl: "https://files.example.test/private.pdf",
+  }), async () => {
+    const detail = await getCertification("azure-fundamentals");
+    assert.deepEqual(Object.keys(detail).sort(), Object.keys(certification).sort());
+    assert.equal(JSON.stringify(detail).includes("premium"), false);
+    assert.equal(JSON.stringify(detail).includes("fileUrl"), false);
+  });
+});
+
+test("unknown certification slug remains a 404 API error", async () => {
+  await withApi(async () => new Response(null, { status: 404 }), async () => {
+    await assert.rejects(getCertification("missing"), (error) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 404);
+      return true;
+    });
+  });
+});
+
+test("unsafe slug path segments are rejected before making an API request", async () => {
+  await withApi(async () => assert.fail("A request must not be made"), async () => {
+    await assert.rejects(getCertification(".."), (error) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 404);
+      return true;
+    });
+  });
+});
+
+test("admin mutation 403 is surfaced and never treated as success", async () => {
+  await withApi(async (_url, options) => {
+    assert.equal(options?.method, "POST");
+    return Response.json({ message: "Forbidden" }, { status: 403 });
+  }, async () => {
+    await assert.rejects(
+      submitAdminMutation("/api/certifications", "POST", { name: "Example" }),
+      (error) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.status, 403);
+        return true;
+      },
+    );
+  });
+});
+
+test("price formatting handles minor units without floating point precision loss", () => {
+  assert.equal(formatPrice("123456", "USD", "en-US"), "$1,234.56");
+  assert.equal(formatPrice("90071992547409931234", "USD", "en-US"), "$900,719,925,474,099,312.34");
+  assert.equal(formatPrice("1234", "JPY", "en-US"), "¥1,234");
+  assert.equal(formatPrice(null, "USD"), "Non renseigné");
+});
+
+test("network errors are made available to retryable screens", async () => {
+  await withApi(async () => { throw new Error("offline"); }, async () => {
+    await assert.rejects(searchCertifications(), (error) => {
+      assert.ok(error instanceof ApiError);
+      assert.match(error.message, /could not be reached/);
+      return true;
+    });
+  });
+});
