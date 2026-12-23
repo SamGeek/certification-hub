@@ -20,7 +20,7 @@
 
 ### users
 - id UUID PK
-- email CITEXT UNIQUE NOT NULL
+- email VARCHAR(320) UNIQUE NOT NULL; normalize to lowercase in the API before writes and lookups
 - password_hash TEXT NULL (only if local authentication is used)
 - display_name TEXT
 - status: ACTIVE, SUSPENDED, PENDING_VERIFICATION, DELETED
