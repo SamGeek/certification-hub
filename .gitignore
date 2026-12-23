@@ -1,0 +1,21 @@
+# Dependencies and builds
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+backend/.env
+
+# Prisma local state
+prisma/*.db
+prisma/*.db-journal
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
