@@ -1,3 +1,3 @@
-import { CatalogueLoadingState } from "../components/CatalogueState.mjs";
+import { CatalogueLoadingState } from "../components/CatalogueState";
 
 export default CatalogueLoadingState;

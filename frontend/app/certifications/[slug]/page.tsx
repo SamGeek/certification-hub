@@ -2,9 +2,9 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { ApiError, getCertification } from "../../../lib/api.mjs";
-import type { PublicCertification } from "../../../lib/api.mjs";
-import { formatPrice } from "../../../lib/format-price.mjs";
+import { ApiError, getCertification } from "../../../lib/api";
+import type { PublicCertification } from "../../../lib/api";
+import { formatPrice } from "../../../lib/format-price";
 
 const availabilityLabels: Record<string, string> = {
   FREE_ONLY: "Gratuit uniquement",

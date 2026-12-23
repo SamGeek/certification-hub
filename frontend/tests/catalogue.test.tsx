@@ -6,14 +6,15 @@ import {
   getCertification,
   searchCertifications,
   submitAdminMutation,
-} from "../lib/api.mjs";
-import { formatPrice } from "../lib/format-price.mjs";
-import { CatalogueResults } from "../app/components/CatalogueResults.mjs";
+} from "../lib/api";
+import type { CatalogueQuery } from "../lib/api";
+import { formatPrice } from "../lib/format-price";
+import { CatalogueResults } from "../app/components/CatalogueResults";
 import {
   CatalogueEmptyState,
   CatalogueErrorState,
   CatalogueLoadingState,
-} from "../app/components/CatalogueState.mjs";
+} from "../app/components/CatalogueState";
 
 const certification = {
   id: "cert-1",
@@ -30,7 +31,10 @@ const certification = {
   provider: { code: "microsoft", name: "Microsoft" },
 };
 
-async function withApi(fetchImplementation, run) {
+async function withApi(
+  fetchImplementation: typeof fetch,
+  run: () => Promise<void>,
+): Promise<void> {
   const previousBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
   const previousFetch = globalThis.fetch;
   process.env.NEXT_PUBLIC_API_BASE_URL = "https://catalog.example.test/";
@@ -46,21 +50,23 @@ async function withApi(fetchImplementation, run) {
 
 test("catalogue sends backend search, filter and pagination parameters", async () => {
   await withApi(async (url, options) => {
+    const requestUrl = url instanceof URL ? url : new URL(url.toString());
     assert.equal(
-      url.href,
+      requestUrl.href,
       "https://catalog.example.test/api/certifications?page=2&limit=12&q=azure+fundamentals&provider=microsoft&level=associate&sortOrder=ASC",
     );
-    assert.equal(options.cache, "no-store");
+    assert.equal(options?.cache, "no-store");
     return Response.json({ data: [certification], meta: { page: 2, limit: 12, total: 13, totalPages: 2 } });
   }, async () => {
-    const result = await searchCertifications({
+    const query = {
       page: 2,
       limit: 12,
       q: "azure fundamentals",
       provider: "microsoft",
       level: "associate",
       sortOrder: "ASC",
-    });
+    } satisfies CatalogueQuery;
+    const result = await searchCertifications(query);
     assert.equal(result.data[0].slug, "azure-fundamentals");
     assert.equal(result.meta.totalPages, 2);
   });
@@ -68,12 +74,12 @@ test("catalogue sends backend search, filter and pagination parameters", async (
 
 test("rendered catalogue includes certification navigation and pagination preserving filters", () => {
   const markup = renderToStaticMarkup(
-    CatalogueResults({
-      records: [certification],
-      meta: { page: 2, limit: 12, total: 13, totalPages: 2 },
-      page: 2,
-      query: { q: "azure", provider: "microsoft", level: "associate" },
-    }),
+    <CatalogueResults
+      records={[certification]}
+      meta={{ page: 2, limit: 12, total: 13, totalPages: 2 }}
+      page={2}
+      query={{ q: "azure", provider: "microsoft", level: "associate" }}
+    />,
   );
   assert.match(markup, /Azure Fundamentals/);
   assert.match(markup, /href="\/certifications\/azure-fundamentals"/);
@@ -83,13 +89,13 @@ test("rendered catalogue includes certification navigation and pagination preser
 });
 
 test("catalogue loading, empty, error and retry states are announced accessibly", () => {
-  const loading = renderToStaticMarkup(CatalogueLoadingState());
-  const empty = renderToStaticMarkup(CatalogueEmptyState({ hasFilters: false }));
-  const noResults = renderToStaticMarkup(CatalogueEmptyState({ hasFilters: true }));
-  const error = renderToStaticMarkup(CatalogueErrorState({
-    message: "The catalogue API could not be reached",
-    retryHref: "/?q=azure&page=2",
-  }));
+  const loading = renderToStaticMarkup(<CatalogueLoadingState />);
+  const empty = renderToStaticMarkup(<CatalogueEmptyState hasFilters={false} />);
+  const noResults = renderToStaticMarkup(<CatalogueEmptyState hasFilters />);
+  const error = renderToStaticMarkup(<CatalogueErrorState
+    message="The catalogue API could not be reached"
+    retryHref="/?q=azure&page=2"
+  />);
   assert.match(loading, /role="status"/);
   assert.match(loading, /Chargement du catalogue/);
   assert.match(empty, /Le catalogue est vide/);
@@ -136,7 +142,7 @@ test("unsafe slug path segments are rejected before making an API request", asyn
 
 test("admin mutation 403 is surfaced and never treated as success", async () => {
   await withApi(async (_url, options) => {
-    assert.equal(options.method, "POST");
+    assert.equal(options?.method, "POST");
     return Response.json({ message: "Forbidden" }, { status: 403 });
   }, async () => {
     await assert.rejects(

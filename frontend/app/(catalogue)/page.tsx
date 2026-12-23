@@ -1,7 +1,7 @@
-import { CatalogueResults } from "../components/CatalogueResults.mjs";
-import { CatalogueEmptyState, CatalogueErrorState } from "../components/CatalogueState.mjs";
-import { ApiError, searchCertifications } from "../../lib/api.mjs";
-import type { PublicCertification } from "../../lib/api.mjs";
+import { CatalogueResults } from "../components/CatalogueResults";
+import { CatalogueEmptyState, CatalogueErrorState } from "../components/CatalogueState";
+import { ApiError, searchCertifications } from "../../lib/api";
+import type { CatalogueMeta, CatalogueQuery, PublicCertification } from "../../lib/api";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -16,7 +16,7 @@ function pageHref(page: number, query: Record<string, string>) {
 
 export default async function Home({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
-  const query = {
+  const query: Record<string, string> = {
     q: first(params.q).slice(0, 100),
     provider: first(params.provider),
     level: first(params.level),
@@ -24,7 +24,7 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const parsedPage = Number.parseInt(first(params.page), 10);
   const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
   let records: PublicCertification[] = [];
-  let meta: { page: number; limit: number; total: number; totalPages: number } | null = null;
+  let meta: CatalogueMeta | null = null;
   let errorMessage: string | null = null;
 
   try {
@@ -35,7 +35,7 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
       provider: query.provider,
       level: query.level,
       sortOrder: "ASC",
-    });
+    } satisfies CatalogueQuery);
     records = result.data;
     meta = result.meta;
   } catch (error) {

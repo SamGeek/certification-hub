@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { ApiError, searchCertifications } from "../../../lib/api.mjs";
-import type { PublicCertification } from "../../../lib/api.mjs";
+import { ApiError, searchCertifications } from "../../../lib/api";
+import type { PublicCertification } from "../../../lib/api";
 
 export const dynamic = "force-dynamic";
 

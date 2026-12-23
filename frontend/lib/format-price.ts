@@ -1,5 +1,9 @@
-export function formatPrice(minorUnits, currency, locale = "fr-FR") {
-  if (minorUnits === null || minorUnits === undefined || !currency) {
+export function formatPrice(
+  minorUnits: string | null,
+  currency: string | null,
+  locale = "fr-FR",
+): string {
+  if (minorUnits === null || currency === null) {
     return "Non renseigné";
   }
   if (!/^\d+$/.test(minorUnits)) {
@@ -10,7 +14,7 @@ export function formatPrice(minorUnits, currency, locale = "fr-FR") {
     style: "currency",
     currency,
   });
-  const digits = formatter.resolvedOptions().maximumFractionDigits;
+  const digits = formatter.resolvedOptions().maximumFractionDigits ?? 0;
   const amount = BigInt(minorUnits);
   const factor = 10n ** BigInt(digits);
   const whole = amount / factor;
