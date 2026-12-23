@@ -1,0 +1,502 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus { ACTIVE SUSPENDED PENDING_VERIFICATION DELETED }
+enum RoleCode { USER CONTENT_EDITOR ADMIN }
+enum CertificationStatus { DRAFT PUBLISHED ARCHIVED }
+enum AvailabilityMode { FREE_ONLY COMPLETE_FOR_SALE PREORDER COMPLETE_AVAILABLE }
+enum PackageStatus { DRAFT IMPORTING IN_REVIEW APPROVED PUBLISHED SUPERSEDED REJECTED }
+enum MalwareScanStatus { PENDING CLEAN REJECTED ERROR }
+enum ImportStatus { QUEUED PROCESSING IN_REVIEW APPROVED PUBLISHED FAILED CANCELLED }
+enum ExtractionMethod { PDF_TEXT OCR MIXED FAILED }
+enum PageResultStatus { OK WARNING FAILED NEEDS_REVIEW }
+enum QuestionType { SINGLE_CHOICE MULTIPLE_CHOICE TRUE_FALSE ORDERING OTHER }
+enum ReviewStatus { DRAFT NEEDS_REVIEW APPROVED REJECTED }
+enum OrderType { COMPLETE_PURCHASE PREORDER }
+enum PaymentStatus { PENDING PAID FAILED CANCELLED PARTIALLY_REFUNDED REFUNDED }
+enum FulfilmentStatus { NOT_REQUIRED PREORDERED PROCESSING READY DELIVERED CANCELLED REFUNDED }
+enum RefundStatus { PENDING SUCCEEDED FAILED CANCELLED }
+enum EntitlementType { COMPLETE_QUESTION_BANK }
+enum EntitlementStatus { PENDING ACTIVE REVOKED EXPIRED }
+enum SessionScope { FREE COMPLETE }
+enum SessionStatus { IN_PROGRESS SUBMITTED ABANDONED EXPIRED }
+enum ExamSessionStatus { IN_PROGRESS SUBMITTED EXPIRED ABANDONED }
+enum ExportStatus { QUEUED GENERATING READY FAILED EXPIRED }
+enum NotificationChannel { EMAIL IN_APP }
+enum NotificationStatus { PENDING SENT FAILED }
+enum WarningSeverity { INFO WARNING ERROR }
+
+model User {
+  id                String        @id @default(uuid()) @db.Uuid
+  email             String        @unique @db.Citext
+  passwordHash      String?       @map("password_hash")
+  displayName       String?       @map("display_name")
+  status            UserStatus    @default(PENDING_VERIFICATION)
+  emailVerifiedAt   DateTime?     @map("email_verified_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  roles             UserRole[]
+  createdPackages   ContentPackage[] @relation("PackageCreator")
+  approvedPackages  ContentPackage[] @relation("PackageApprover")
+  publishedPackages ContentPackage[] @relation("PackagePublisher")
+  uploadedDocuments SourceDocument[]
+  validatedBatches  ImportBatch[] @relation("BatchValidator")
+  resolvedWarnings  ImportWarning[] @relation("WarningResolver")
+  orders            Order[]
+  createdRefunds    Refund[] @relation("RefundCreator")
+  entitlements      UserEntitlement[]
+  practiceSessions  PracticeSession[]
+  examSessions      ExamSession[]
+  pdfExports        PdfExport[]
+  notifications     Notification[]
+  auditEvents       AuditEvent[]
+  @@map("users")
+}
+
+model Role {
+  id        String     @id @default(uuid()) @db.Uuid
+  code      RoleCode   @unique
+  name      String
+  users     UserRole[]
+  @@map("roles")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model CertificationProvider {
+  id         String   @id @default(uuid()) @db.Uuid
+  code       String   @unique
+  name       String
+  websiteUrl String?  @map("website_url")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  certifications Certification[]
+  @@map("certification_providers")
+}
+
+model Certification {
+  id                String            @id @default(uuid()) @db.Uuid
+  providerId        String            @map("provider_id") @db.Uuid
+  code              String
+  slug              String            @unique
+  name              String
+  description       String?
+  level             String?
+  status            CertificationStatus @default(DRAFT)
+  freeQuestionQuota Int               @default(0) @map("free_question_quota")
+  completePriceMinor BigInt?          @map("complete_price_minor")
+  currency          String?           @db.Char(3)
+  availabilityMode  AvailabilityMode  @default(FREE_ONLY) @map("availability_mode")
+  publishedAt       DateTime?         @map("published_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  provider           CertificationProvider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  domains            CertificationDomain[]
+  packages           ContentPackage[]
+  freeSelections     FreeQuestionSelection[]
+  orders             Order[]
+  entitlements       UserEntitlement[]
+  practiceSessions   PracticeSession[]
+  examSessions       ExamSession[]
+  pdfExports         PdfExport[]
+  @@unique([providerId, code])
+  @@map("certifications")
+}
+
+model CertificationDomain {
+  id                  String @id @default(uuid()) @db.Uuid
+  certificationId     String @map("certification_id") @db.Uuid
+  code                String?
+  name                String
+  description         String?
+  objectiveReference  String? @map("objective_reference")
+  displayOrder        Int @default(0) @map("display_order")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  certification       Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  questions           DumpQuestion[]
+  @@index([certificationId, displayOrder])
+  @@map("certification_domains")
+}
+
+model ContentPackage {
+  id             String @id @default(uuid()) @db.Uuid
+  certificationId String @map("certification_id") @db.Uuid
+  versionLabel   String @map("version_label")
+  status         PackageStatus @default(DRAFT)
+  sourceSummary  String? @map("source_summary")
+  createdById    String @map("created_by") @db.Uuid
+  approvedById   String? @map("approved_by") @db.Uuid
+  publishedById  String? @map("published_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  certification  Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  creator        User @relation("PackageCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approver       User? @relation("PackageApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  publisher      User? @relation("PackagePublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  documents      SourceDocument[]
+  questions      DumpQuestion[]
+  orders         Order[]
+  entitlements   UserEntitlement[]
+  practiceSessions PracticeSession[]
+  examSessions   ExamSession[]
+  pdfExports     PdfExport[]
+  @@unique([certificationId, versionLabel])
+  @@index([certificationId, status])
+  @@map("content_packages")
+}
+
+model SourceDocument {
+  id               String @id @default(uuid()) @db.Uuid
+  contentPackageId String @map("content_package_id") @db.Uuid
+  originalFilename String @map("original_filename")
+  blobKey          String @unique @map("blob_key")
+  mimeType         String @map("mime_type")
+  sizeBytes        BigInt @map("size_bytes")
+  sha256           String @db.Char(64)
+  uploadedById     String @map("uploaded_by") @db.Uuid
+  uploadedAt       DateTime @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  malwareScanStatus MalwareScanStatus @default(PENDING) @map("malware_scan_status")
+  contentPackage   ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
+  uploader         User @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  importBatches    ImportBatch[]
+  @@unique([contentPackageId, sha256])
+  @@map("source_documents")
+}
+
+model ImportBatch {
+  id                 String @id @default(uuid()) @db.Uuid
+  sourceDocumentId   String @map("source_document_id") @db.Uuid
+  status             ImportStatus @default(QUEUED)
+  parserName         String? @map("parser_name")
+  parserVersion      String? @map("parser_version")
+  ocrProvider        String? @map("ocr_provider")
+  ocrVersion         String? @map("ocr_version")
+  pagesTotal         Int? @map("pages_total")
+  questionsDetected  Int @default(0) @map("questions_detected")
+  questionsAccepted  Int @default(0) @map("questions_accepted")
+  warningsCount      Int @default(0) @map("warnings_count")
+  errorSummary       String? @map("error_summary")
+  startedAt          DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt        DateTime? @map("completed_at") @db.Timestamptz(6)
+  validatedAt        DateTime? @map("validated_at") @db.Timestamptz(6)
+  validatedById     String? @map("validated_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  sourceDocument     SourceDocument @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+  validator          User? @relation("BatchValidator", fields: [validatedById], references: [id], onDelete: SetNull)
+  pageResults        ImportPageResult[]
+  questions          DumpQuestion[]
+  warnings           ImportWarning[]
+  @@map("import_batches")
+}
+
+model ImportPageResult {
+  id            String @id @default(uuid()) @db.Uuid
+  importBatchId String @map("import_batch_id") @db.Uuid
+  pageNumber    Int @map("page_number")
+  extractionMethod ExtractionMethod @map("extraction_method")
+  confidence    Decimal? @db.Decimal(5,4)
+  status        PageResultStatus @default(OK)
+  warningCodes  Json @default("[]") @map("warning_codes")
+  importBatch   ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  @@unique([importBatchId, pageNumber])
+  @@map("import_page_results")
+}
+
+model DumpQuestion {
+  id                    String @id @default(uuid()) @db.Uuid
+  contentPackageId      String @map("content_package_id") @db.Uuid
+  domainId              String? @map("domain_id") @db.Uuid
+  importBatchId         String @map("import_batch_id") @db.Uuid
+  sourcePageStart       Int? @map("source_page_start")
+  sourcePageEnd         Int? @map("source_page_end")
+  sourceQuestionReference String? @map("source_question_reference")
+  questionType          QuestionType @map("question_type")
+  questionText          String @map("question_text") @db.Text
+  displayOrder          Int @map("display_order")
+  reviewStatus          ReviewStatus @default(DRAFT) @map("review_status")
+  isPublished           Boolean @default(false) @map("is_published")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contentPackage        ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
+  domain                CertificationDomain? @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  importBatch           ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
+  answerOptions         DumpAnswerOption[]
+  explanation           DumpExplanation?
+  freeSelections        FreeQuestionSelection[]
+  sessionQuestions      SessionQuestion[]
+  @@unique([contentPackageId, displayOrder])
+  @@index([contentPackageId, isPublished, displayOrder])
+  @@index([importBatchId, reviewStatus])
+  @@map("dump_questions")
+}
+
+model DumpAnswerOption {
+  id          String @id @default(uuid()) @db.Uuid
+  questionId  String @map("question_id") @db.Uuid
+  optionKey   String? @map("option_key")
+  optionText  String @map("option_text") @db.Text
+  isCorrect   Boolean? @map("is_correct")
+  displayOrder Int @map("display_order")
+  question    DumpQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  @@unique([questionId, displayOrder])
+  @@map("dump_answer_options")
+}
+
+model DumpExplanation {
+  id             String @id @default(uuid()) @db.Uuid
+  questionId     String @unique @map("question_id") @db.Uuid
+  explanationText String @map("explanation_text") @db.Text
+  sourcePageStart Int? @map("source_page_start")
+  sourcePageEnd   Int? @map("source_page_end")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  question       DumpQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  @@map("dump_explanations")
+}
+
+model FreeQuestionSelection {
+  id              String @id @default(uuid()) @db.Uuid
+  certificationId String @map("certification_id") @db.Uuid
+  questionId      String @map("question_id") @db.Uuid
+  displayOrder    Int @map("display_order")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  certification   Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  question        DumpQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  @@unique([certificationId, questionId])
+  @@unique([certificationId, displayOrder])
+  @@map("free_question_selections")
+}
+
+model ImportWarning {
+  id             String @id @default(uuid()) @db.Uuid
+  importBatchId  String @map("import_batch_id") @db.Uuid
+  questionId     String? @map("question_id") @db.Uuid
+  pageNumber     Int? @map("page_number")
+  severity       WarningSeverity
+  code           String
+  message        String @db.Text
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedById   String? @map("resolved_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  importBatch    ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  question       DumpQuestion? @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  resolver       User? @relation("WarningResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  @@map("import_warnings")
+}
+
+model Order {
+  id                   String @id @default(uuid()) @db.Uuid
+  orderNumber          String @unique @map("order_number")
+  userId               String @map("user_id") @db.Uuid
+  certificationId      String @map("certification_id") @db.Uuid
+  orderType            OrderType @map("order_type")
+  paymentStatus        PaymentStatus @default(PENDING) @map("payment_status")
+  fulfilmentStatus     FulfilmentStatus @default(NOT_REQUIRED) @map("fulfilment_status")
+  amountMinor          BigInt @map("amount_minor")
+  currency             String @db.Char(3)
+  paymentProvider      String? @map("payment_provider")
+  providerCheckoutId   String? @unique @map("provider_checkout_id")
+  providerPaymentId    String? @unique @map("provider_payment_id")
+  contentPackageId     String? @map("content_package_id") @db.Uuid
+  accessExpiresAt      DateTime? @map("access_expires_at") @db.Timestamptz(6)
+  promisedDeliveryStart DateTime? @map("promised_delivery_start") @db.Date
+  promisedDeliveryEnd   DateTime? @map("promised_delivery_end") @db.Date
+  paidAt               DateTime? @map("paid_at") @db.Timestamptz(6)
+  deliveredAt          DateTime? @map("delivered_at") @db.Timestamptz(6)
+  cancelledAt          DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  refundedAt           DateTime? @map("refunded_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                 User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certification        Certification @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  contentPackage       ContentPackage? @relation(fields: [contentPackageId], references: [id], onDelete: SetNull)
+  paymentEvents        PaymentEvent[]
+  refunds              Refund[]
+  entitlement          UserEntitlement?
+  @@index([userId, createdAt])
+  @@index([fulfilmentStatus, promisedDeliveryEnd])
+  @@map("orders")
+}
+
+model PaymentEvent {
+  id                String @id @default(uuid()) @db.Uuid
+  provider          String
+  providerEventId   String @map("provider_event_id")
+  eventType         String @map("event_type")
+  processingStatus  String @default("RECEIVED") @map("processing_status")
+  payloadReference  String? @map("payload_reference")
+  receivedAt        DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt       DateTime? @map("processed_at") @db.Timestamptz(6)
+  errorSummary      String? @map("error_summary")
+  orderId           String? @map("order_id") @db.Uuid
+  order             Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  @@unique([provider, providerEventId])
+  @@map("payment_events")
+}
+
+model Refund {
+  id               String @id @default(uuid()) @db.Uuid
+  orderId          String @map("order_id") @db.Uuid
+  providerRefundId String? @unique @map("provider_refund_id")
+  amountMinor      BigInt @map("amount_minor")
+  currency         String @db.Char(3)
+  status           RefundStatus @default(PENDING)
+  reason           String?
+  createdById      String? @map("created_by") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(6)
+  order            Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  creator          User? @relation("RefundCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  @@map("refunds")
+}
+
+model UserEntitlement {
+  id                String @id @default(uuid()) @db.Uuid
+  userId            String @map("user_id") @db.Uuid
+  certificationId   String @map("certification_id") @db.Uuid
+  entitlementType   EntitlementType @default(COMPLETE_QUESTION_BANK) @map("entitlement_type")
+  sourceOrderId     String? @unique @map("source_order_id") @db.Uuid
+  contentPackageId  String? @map("content_package_id") @db.Uuid
+  status            EntitlementStatus @default(PENDING)
+  grantedAt         DateTime? @map("granted_at") @db.Timestamptz(6)
+  expiresAt         DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user              User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certification     Certification @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  sourceOrder       Order? @relation(fields: [sourceOrderId], references: [id], onDelete: SetNull)
+  contentPackage    ContentPackage? @relation(fields: [contentPackageId], references: [id], onDelete: SetNull)
+  @@index([userId, certificationId, status, expiresAt])
+  @@map("user_entitlements")
+}
+
+model PracticeSession {
+  id               String @id @default(uuid()) @db.Uuid
+  userId           String @map("user_id") @db.Uuid
+  certificationId  String @map("certification_id") @db.Uuid
+  contentPackageId String @map("content_package_id") @db.Uuid
+  scope            SessionScope
+  status           SessionStatus @default(IN_PROGRESS)
+  startedAt        DateTime @default(now()) @map("started_at") @db.Timestamptz(6)
+  submittedAt      DateTime? @map("submitted_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user             User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certification    Certification @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  contentPackage   ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Restrict)
+  questions        SessionQuestion[]
+  @@index([userId, createdAt])
+  @@map("practice_sessions")
+}
+
+model ExamSession {
+  id               String @id @default(uuid()) @db.Uuid
+  userId           String @map("user_id") @db.Uuid
+  certificationId  String @map("certification_id") @db.Uuid
+  contentPackageId String @map("content_package_id") @db.Uuid
+  scope            SessionScope
+  durationSeconds  Int @map("duration_seconds")
+  status           ExamSessionStatus @default(IN_PROGRESS)
+  startedAt        DateTime @default(now()) @map("started_at") @db.Timestamptz(6)
+  deadlineAt       DateTime @map("deadline_at") @db.Timestamptz(6)
+  submittedAt      DateTime? @map("submitted_at") @db.Timestamptz(6)
+  scorePercent     Decimal? @map("score_percent") @db.Decimal(5,2)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user             User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certification    Certification @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  contentPackage   ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Restrict)
+  questions        SessionQuestion[]
+  @@index([userId, createdAt])
+  @@map("exam_sessions")
+}
+
+model SessionQuestion {
+  id                String @id @default(uuid()) @db.Uuid
+  practiceSessionId String? @map("practice_session_id") @db.Uuid
+  examSessionId     String? @map("exam_session_id") @db.Uuid
+  questionId        String @map("question_id") @db.Uuid
+  displayOrder      Int @map("display_order")
+  practiceSession   PracticeSession? @relation(fields: [practiceSessionId], references: [id], onDelete: Cascade)
+  examSession       ExamSession? @relation(fields: [examSessionId], references: [id], onDelete: Cascade)
+  question          DumpQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  answer            UserAnswer?
+  @@unique([practiceSessionId, displayOrder])
+  @@unique([examSessionId, displayOrder])
+  @@map("session_questions")
+}
+
+model UserAnswer {
+  id               String @id @default(uuid()) @db.Uuid
+  sessionQuestionId String @unique @map("session_question_id") @db.Uuid
+  submittedAt      DateTime? @map("submitted_at") @db.Timestamptz(6)
+  answerPayload    Json @map("answer_payload")
+  isCorrect        Boolean? @map("is_correct")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  sessionQuestion  SessionQuestion @relation(fields: [sessionQuestionId], references: [id], onDelete: Cascade)
+  @@map("user_answers")
+}
+
+model PdfExport {
+  id                String @id @default(uuid()) @db.Uuid
+  userId            String @map("user_id") @db.Uuid
+  certificationId   String @map("certification_id") @db.Uuid
+  contentPackageId  String @map("content_package_id") @db.Uuid
+  scope             SessionScope
+  includeAnswers    Boolean @default(false) @map("include_answers")
+  includeExplanations Boolean @default(false) @map("include_explanations")
+  status            ExportStatus @default(QUEUED)
+  blobKey           String? @unique @map("blob_key")
+  expiresAt         DateTime? @map("expires_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(6)
+  user              User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  certification     Certification @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  contentPackage    ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Restrict)
+  @@index([userId, status, expiresAt])
+  @@map("pdf_exports")
+}
+
+model Notification {
+  id                String @id @default(uuid()) @db.Uuid
+  userId            String @map("user_id") @db.Uuid
+  type              String
+  deduplicationKey  String @unique @map("deduplication_key")
+  channel           NotificationChannel
+  status            NotificationStatus @default(PENDING)
+  payload           Json
+  sentAt            DateTime? @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user              User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("notifications")
+}
+
+model AuditEvent {
+  id          String @id @default(uuid()) @db.Uuid
+  actorUserId String? @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String @map("entity_type")
+  entityId    String? @map("entity_id") @db.Uuid
+  metadata    Json @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor       User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  @@index([entityType, entityId, createdAt])
+  @@map("audit_events")
+}
