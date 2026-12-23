@@ -11,6 +11,7 @@ enum UserStatus { ACTIVE SUSPENDED PENDING_VERIFICATION DELETED }
 enum RoleCode { USER CONTENT_EDITOR ADMIN }
 enum CertificationStatus { DRAFT PUBLISHED ARCHIVED }
 enum AvailabilityMode { FREE_ONLY COMPLETE_FOR_SALE PREORDER COMPLETE_AVAILABLE }
+enum FreeSelectionMode { DEFAULT_FIRST_N CURATED }
 enum PackageStatus { DRAFT IMPORTING IN_REVIEW APPROVED PUBLISHED SUPERSEDED REJECTED }
 enum MalwareScanStatus { PENDING CLEAN REJECTED ERROR }
 enum ImportStatus { QUEUED PROCESSING IN_REVIEW APPROVED PUBLISHED FAILED CANCELLED }
@@ -97,6 +98,7 @@ model Certification {
   level             String?
   status            CertificationStatus @default(DRAFT)
   freeQuestionQuota Int               @default(0) @map("free_question_quota")
+  freeSelectionMode FreeSelectionMode @default(DEFAULT_FIRST_N) @map("free_selection_mode")
   completePriceMinor BigInt?          @map("complete_price_minor")
   currency          String?           @db.Char(3)
   availabilityMode  AvailabilityMode  @default(FREE_ONLY) @map("availability_mode")
@@ -239,6 +241,7 @@ model DumpQuestion {
   explanation           DumpExplanation?
   freeSelections        FreeQuestionSelection[]
   sessionQuestions      SessionQuestion[]
+  importWarnings        ImportWarning[]
   @@unique([contentPackageId, displayOrder])
   @@index([contentPackageId, isPublished, displayOrder])
   @@index([importBatchId, reviewStatus])
