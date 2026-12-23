@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import request from 'supertest';
+import * as request from 'supertest';
+import { AdminOnlyGuard } from '../src/modules/certifications/admin-only.guard';
 import { CertificationsController } from '../src/modules/certifications/certifications.controller';
 import { CertificationsService } from '../src/modules/certifications/certifications.service';
 
@@ -17,6 +18,7 @@ describe('Certifications API (e2e)', () => {
       controllers: [CertificationsController],
       providers: [
         { provide: CertificationsService, useValue: service },
+        AdminOnlyGuard,
       ],
     }).compile();
     app = moduleRef.createNestApplication();
