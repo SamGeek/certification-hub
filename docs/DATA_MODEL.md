@@ -106,6 +106,7 @@ A versioned snapshot of a certification's imported question bank.
 ### import_batches
 - id UUID PK
 - source_document_id FK source_documents
+- content_package_id UUID NOT NULL; composite FK (source_document_id, content_package_id) to source_documents
 - status: QUEUED, PROCESSING, IN_REVIEW, APPROVED, PUBLISHED, FAILED, CANCELLED
 - parser_name, parser_version
 - ocr_provider, ocr_version NULL
@@ -131,7 +132,7 @@ A versioned snapshot of a certification's imported question bank.
 - id UUID PK
 - content_package_id FK content_packages
 - domain_id FK certification_domains NULL
-- import_batch_id FK import_batches
+- import_batch_id; composite FK (import_batch_id, content_package_id) to import_batches, ensuring the source document and question use the same package
 - source_page_start, source_page_end INTEGER NULL
 - source_question_reference TEXT NULL
 - question_type: SINGLE_CHOICE, MULTIPLE_CHOICE, TRUE_FALSE, ORDERING, OTHER
@@ -210,7 +211,7 @@ Only explanations present in the supplied source or explicitly entered and appro
 - order_id FK orders
 - provider_refund_id TEXT UNIQUE NULL
 - amount_minor BIGINT CHECK > 0
-- currency CHAR(3)
+- currency CHAR(3); composite FK (order_id, currency) to orders
 - status: PENDING, SUCCEEDED, FAILED, CANCELLED
 - reason TEXT NULL
 - created_by FK users NULL
@@ -221,8 +222,8 @@ Only explanations present in the supplied source or explicitly entered and appro
 - user_id FK users
 - certification_id FK certifications
 - entitlement_type: COMPLETE_QUESTION_BANK
-- source_order_id FK orders NULL
-- content_package_id FK content_packages NULL (informational at grant time; access resolves to the certification's current published package)
+- source_order_id NULL; composite FK (source_order_id, user_id, certification_id) to orders
+- content_package_id NULL; composite FK (content_package_id, certification_id) to content_packages (informational at grant time; access resolves to the certification's current published package)
 - status: PENDING, ACTIVE, REVOKED, EXPIRED
 - granted_at, expires_at, revoked_at, created_at, updated_at
 - A complete entitlement is ACTIVE only after verified payment and successful fulfilment where applicable.
@@ -231,6 +232,8 @@ Only explanations present in the supplied source or explicitly entered and appro
 - Prevent duplicate active grants for the same user/certification/order; multiple purchases may extend access only through a new purchase policy explicitly defined by the business.
 
 Free access is derived from the configured quota and ordered published questions; it is not a paid entitlement. Default selection is the first N questions across the certification's imported PDF bank. Admin may override this with an explicit per-certification curated selection. Store the selected question IDs/order or a deterministic selection rule, and validate it whenever a new bank is published.
+
+`free_question_selections` stores `content_package_id` and uses composite foreign keys to bind its question to that package and the package to its certification. Current package and question publication status still require the serialized service validation described in `prisma/README.md`.
 
 ## 7. Practice, exams and progress
 
@@ -343,9 +346,10 @@ Future AI questions must not share the imported dump_questions table.
 
 - Index foreign keys and common catalogue/status filters.
 - Add indexes for published package lookup, question package/order, import batch/status, orders by user/status/deadline, entitlements by user/certification/status, sessions by user/date and exports by user/status/expiry.
-- Use partial unique indexes for one current published package per certification and one active complete entitlement where appropriate.
+- The partial unique index allows at most one current published package per certification; it does not require one to exist.
 - Use transactions for publication, payment fulfilment and entitlement activation.
 - Use row locks or optimistic concurrency for order and package state transitions.
+- Serialize refund reservations and order transitions on the order row, including pending and succeeded refunds in the paid-amount ceiling; reconcile external provider outcomes. See `prisma/README.md` for the required service transaction and idempotency contracts.
 - Keep PDF binaries in Blob Storage, never PostgreSQL.
 
 ## 13. Decisions resolved for physical migrations

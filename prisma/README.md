@@ -6,6 +6,8 @@ The Prisma schema is the source of truth for the MVP PostgreSQL model.
 
 From the repository root, after installing dependencies and starting the local PostgreSQL service:
 
+> **Warning:** The `DROP DATABASE ... WITH (FORCE)` command below disconnects users and destroys *any* local database named exactly `certification_hub_migration_dev`, including all its data. Use a disposable database and verify the target server and name first.
+
 ```bash
 npm --prefix backend install
 docker compose up -d --wait postgres
@@ -32,7 +34,7 @@ Do not use `migrate dev` against staging or production.
 Prisma schema cannot express every business invariant. These SQL constraints are appended to the generated migration after the corresponding tables exist:
 
 ```sql
--- One and only one current published bank per certification.
+-- At most one current published bank per certification.
 CREATE UNIQUE INDEX content_packages_one_published_per_certification
 ON content_packages (certification_id)
 WHERE status = 'PUBLISHED';
@@ -98,11 +100,15 @@ ADD CONSTRAINT pdf_exports_explanations_require_answers
 CHECK (include_explanations = FALSE OR include_answers = TRUE);
 ```
 
-The application must additionally validate that each curated free question belongs to the certification's current published package. The database cannot express that cross-table invariant with a simple CHECK constraint.
+Composite foreign keys enforce selection/question/package/certification consistency, question/batch/source-document package provenance, refund/order currency, and the user and certification of an entitlement's source order. The optional package on an order or entitlement must belong to its certification. Deleting a referenced order or package is restricted rather than clearing required identity columns.
+
+The database does not guarantee that a selection's package is currently published, that a question is published, or that a payment or refund workflow is legitimate. See the service contracts below.
 
 ## Fresh-database migration verification
 
 The following repeatable check creates a separate empty database, applies all migrations, and asserts the required constraints and partial index are present and validated. It does not modify the default `certification_hub` database.
+
+> **Warning:** The `DROP DATABASE ... WITH (FORCE)` commands below disconnect users and destroy *any* local database named exactly `certification_hub_migration_test`, including all its data. Use a disposable database and verify the target server and name before either the setup or cleanup command.
 
 ```bash
 docker compose up -d --wait postgres
@@ -117,6 +123,11 @@ docker compose exec -T postgres psql -U postgres -d certification_hub_migration_
 
 ## Important application invariants
 
+- **Content publication and curated selections:** In the future content-publication and free-selection services, lock the certification row (`SELECT ... FOR UPDATE`) in every transaction that changes the published package, question publication status, or curated selections. Under that same lock, validate that every selected question is published and belongs to the current `PUBLISHED` package, and atomically replace or clear stale selections when publishing, unpublishing, or superseding content. Candidate reads must filter by the currently published package and published questions, in one consistent query/snapshot. A partial index ensures at most one published package, not that one exists; cross-table status changes cannot be enforced by an ordinary foreign key or CHECK.
+- **Payment confirmation:** In the future payment/webhook service, authenticate the provider event and verify the actual paid amount, currency, payment identity and order. Deduplicate using provider event and payment IDs, lock the order, then atomically record the event, payment transition and entitlement creation/activation in one database transaction. Activate preorders only after fulfilment; use the verified payment timestamp for expiry. Retries, duplicate and out-of-order events must not reactivate refunded access.
+- **Refund eligibility and ceiling:** In the future refund service, serialize *all* refund creation, status changes, payment and fulfilment transitions on the same locked order row. Before reserving a refund, verify a confirmed paid, unfulfilled and unfulfillable preorder, subject to mandatory law; record any legally required exceptions under an explicitly approved policy. Under that lock, require the sum of `PENDING` and `SUCCEEDED` refunds plus the new reservation to be no greater than the verified amount paid. Failed or cancelled reservations may be released only after the provider's final outcome is known. A row CHECK cannot safely enforce this cross-row sum or the mutable order state.
+- **Provider coordination:** Commit the pending refund reservation before calling the external provider with a stable idempotency key. Retain the reservation across timeouts and reconcile ambiguous results with the provider before retrying or releasing it. On confirmed success, lock the order and atomically record the successful refund, update payment/fulfilment state, revoke the associated entitlement and record the event; replay must be idempotent. Database transactions cannot include the external provider, so reconcile provider-initiated refunds and failed/interrupted webhooks as well. Prevent fulfilment and refund transitions from racing under the same lock.
+- **Source-less entitlements:** `source_order_id` is nullable; the future entitlement service must explicitly authorize and audit any non-purchase grant and never treat a missing source as payment confirmation.
 - A complete entitlement is valid only when `status = ACTIVE`, `expires_at > now()`, and no successful preorder refund has revoked it.
 - `expires_at` is calculated from the verified payment timestamp plus six calendar months. Do not approximate six months as 180 days.
 - On bank publication, candidate queries resolve to the single current `PUBLISHED` package. Historical packages are not candidate-selectable.

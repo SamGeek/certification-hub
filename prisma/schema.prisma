@@ -313,6 +313,7 @@ model ContentPackage {
   publisher        User?             @relation("PackagePublisher", fields: [publishedById], references: [id], onDelete: SetNull)
   documents        SourceDocument[]
   questions        DumpQuestion[]
+  freeSelections   FreeQuestionSelection[]
   orders           Order[]
   entitlements     UserEntitlement[]
   practiceSessions PracticeSession[]
@@ -320,6 +321,7 @@ model ContentPackage {
   pdfExports       PdfExport[]
 
   @@unique([certificationId, versionLabel])
+  @@unique([id, certificationId])
   @@index([certificationId, status])
   @@index([createdById])
   @@index([approvedById])
@@ -343,6 +345,7 @@ model SourceDocument {
   importBatches     ImportBatch[]
 
   @@unique([contentPackageId, sha256])
+  @@unique([id, contentPackageId])
   @@index([uploadedById])
   @@map("source_documents")
 }
@@ -350,6 +353,7 @@ model SourceDocument {
 model ImportBatch {
   id                String             @id @default(uuid()) @db.Uuid
   sourceDocumentId  String             @map("source_document_id") @db.Uuid
+  contentPackageId  String             @map("content_package_id") @db.Uuid
   status            ImportStatus       @default(QUEUED)
   parserName        String?            @map("parser_name")
   parserVersion     String?            @map("parser_version")
@@ -365,13 +369,14 @@ model ImportBatch {
   validatedAt       DateTime?          @map("validated_at") @db.Timestamptz(6)
   validatedById     String?            @map("validated_by") @db.Uuid
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  sourceDocument    SourceDocument     @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+  sourceDocument    SourceDocument     @relation(fields: [sourceDocumentId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade, map: "import_batches_document_package_fkey")
   validator         User?              @relation("BatchValidator", fields: [validatedById], references: [id], onDelete: SetNull)
   pageResults       ImportPageResult[]
   questions         DumpQuestion[]
   warnings          ImportWarning[]
 
   @@index([sourceDocumentId])
+  @@unique([id, contentPackageId])
   @@index([validatedById])
   @@map("import_batches")
 }
@@ -407,7 +412,7 @@ model DumpQuestion {
   updatedAt               DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
   contentPackage          ContentPackage          @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
   domain                  CertificationDomain?    @relation(fields: [domainId], references: [id], onDelete: SetNull)
-  importBatch             ImportBatch             @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
+  importBatch             ImportBatch             @relation(fields: [importBatchId, contentPackageId], references: [id, contentPackageId], onDelete: Restrict, map: "dump_questions_batch_package_fkey")
   answerOptions           DumpAnswerOption[]
   explanation             DumpExplanation?
   freeSelections          FreeQuestionSelection[]
@@ -415,6 +420,7 @@ model DumpQuestion {
   importWarnings          ImportWarning[]
 
   @@unique([contentPackageId, displayOrder])
+  @@unique([id, contentPackageId])
   @@index([contentPackageId, isPublished, displayOrder])
   @@index([importBatchId, reviewStatus])
   @@index([domainId])
@@ -450,14 +456,17 @@ model DumpExplanation {
 model FreeQuestionSelection {
   id              String        @id @default(uuid()) @db.Uuid
   certificationId String        @map("certification_id") @db.Uuid
+  contentPackageId String       @map("content_package_id") @db.Uuid
   questionId      String        @map("question_id") @db.Uuid
   displayOrder    Int           @map("display_order")
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   certification   Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
-  question        DumpQuestion  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  contentPackage  ContentPackage @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Cascade, map: "free_selections_package_certification_fkey")
+  question        DumpQuestion  @relation(fields: [questionId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade, map: "free_selections_question_package_fkey")
 
   @@unique([certificationId, questionId])
   @@unique([certificationId, displayOrder])
+  @@index([contentPackageId, certificationId], map: "free_selections_package_certification_idx")
   @@index([questionId])
   @@map("free_question_selections")
 }
@@ -508,11 +517,13 @@ model Order {
   updatedAt             DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   user                  User             @relation(fields: [userId], references: [id], onDelete: Restrict)
   certification         Certification    @relation(fields: [certificationId], references: [id], onDelete: Restrict)
-  contentPackage        ContentPackage?  @relation(fields: [contentPackageId], references: [id], onDelete: SetNull)
+  contentPackage        ContentPackage?  @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Restrict, map: "orders_package_certification_fkey")
   paymentEvents         PaymentEvent[]
   refunds               Refund[]
   entitlement           UserEntitlement?
 
+  @@unique([id, userId, certificationId])
+  @@unique([id, currency])
   @@index([userId, createdAt])
   @@index([fulfilmentStatus, promisedDeliveryEnd])
   @@index([userId, paymentStatus, createdAt])
@@ -551,7 +562,7 @@ model Refund {
   createdById      String?      @map("created_by") @db.Uuid
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt      DateTime?    @map("completed_at") @db.Timestamptz(6)
-  order            Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order            Order        @relation(fields: [orderId, currency], references: [id, currency], onDelete: Restrict, map: "refunds_order_currency_fkey")
   creator          User?        @relation("RefundCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([orderId])
@@ -574,8 +585,8 @@ model UserEntitlement {
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
   user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
   certification    Certification     @relation(fields: [certificationId], references: [id], onDelete: Restrict)
-  sourceOrder      Order?            @relation(fields: [sourceOrderId], references: [id], onDelete: SetNull)
-  contentPackage   ContentPackage?   @relation(fields: [contentPackageId], references: [id], onDelete: SetNull)
+  sourceOrder      Order?            @relation(fields: [sourceOrderId, userId, certificationId], references: [id, userId, certificationId], onDelete: Restrict, map: "entitlements_order_user_certification_fkey")
+  contentPackage   ContentPackage?   @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Restrict, map: "entitlements_package_certification_fkey")
 
   @@index([userId, certificationId, status, expiresAt])
   @@index([contentPackageId])

@@ -36,12 +36,26 @@ BEGIN
     FROM pg_index
     JOIN pg_class ON pg_class.oid = pg_index.indexrelid
     JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+    JOIN pg_attribute AS indexed_column
+      ON indexed_column.attrelid = pg_index.indrelid
+     AND indexed_column.attname = 'certification_id'
+     AND NOT indexed_column.attisdropped
+    JOIN pg_attribute AS status_column
+      ON status_column.attrelid = pg_index.indrelid
+     AND status_column.attname = 'status'
+     AND NOT status_column.attisdropped
     WHERE pg_namespace.nspname = 'public'
       AND pg_class.relname = 'content_packages_one_published_per_certification'
+      AND pg_index.indrelid = to_regclass('public.content_packages')
       AND pg_index.indisunique
-      AND pg_index.indpred IS NOT NULL
-      AND pg_get_expr(pg_index.indpred, pg_index.indrelid) ILIKE '%status%'
-      AND pg_get_expr(pg_index.indpred, pg_index.indrelid) ILIKE '%PUBLISHED%'
+      AND pg_index.indisvalid
+      AND pg_index.indisready
+      AND pg_index.indnkeyatts = 1
+      AND pg_index.indnatts = 1
+      AND pg_index.indkey[0] = indexed_column.attnum
+      AND pg_index.indexprs IS NULL
+      AND pg_get_expr(pg_index.indpred, pg_index.indrelid) =
+          format('(%I = %L::%s)', 'status', 'PUBLISHED', format_type(status_column.atttypid, NULL))
   ) THEN
     RAISE EXCEPTION 'Missing or invalid partial unique index for published content packages';
   END IF;

@@ -193,6 +193,7 @@ CREATE TABLE "source_documents" (
 CREATE TABLE "import_batches" (
     "id" UUID NOT NULL,
     "source_document_id" UUID NOT NULL,
+    "content_package_id" UUID NOT NULL,
     "status" "ImportStatus" NOT NULL DEFAULT 'QUEUED',
     "parser_name" TEXT,
     "parser_version" TEXT,
@@ -274,6 +275,7 @@ CREATE TABLE "dump_explanations" (
 CREATE TABLE "free_question_selections" (
     "id" UUID NOT NULL,
     "certification_id" UUID NOT NULL,
+    "content_package_id" UUID NOT NULL,
     "question_id" UUID NOT NULL,
     "display_order" INTEGER NOT NULL,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -516,6 +518,8 @@ CREATE INDEX "content_packages_published_by_idx" ON "content_packages"("publishe
 -- CreateIndex
 CREATE UNIQUE INDEX "content_packages_certification_id_version_label_key" ON "content_packages"("certification_id", "version_label");
 
+CREATE UNIQUE INDEX "content_packages_id_certification_id_key" ON "content_packages"("id", "certification_id");
+
 -- CreateIndex
 CREATE UNIQUE INDEX "source_documents_blob_key_key" ON "source_documents"("blob_key");
 
@@ -524,6 +528,10 @@ CREATE INDEX "source_documents_uploaded_by_idx" ON "source_documents"("uploaded_
 
 -- CreateIndex
 CREATE UNIQUE INDEX "source_documents_content_package_id_sha256_key" ON "source_documents"("content_package_id", "sha256");
+
+CREATE UNIQUE INDEX "source_documents_id_content_package_id_key" ON "source_documents"("id", "content_package_id");
+
+CREATE UNIQUE INDEX "import_batches_id_content_package_id_key" ON "import_batches"("id", "content_package_id");
 
 -- CreateIndex
 CREATE INDEX "import_batches_source_document_id_idx" ON "import_batches"("source_document_id");
@@ -546,6 +554,8 @@ CREATE INDEX "dump_questions_domain_id_idx" ON "dump_questions"("domain_id");
 -- CreateIndex
 CREATE UNIQUE INDEX "dump_questions_content_package_id_display_order_key" ON "dump_questions"("content_package_id", "display_order");
 
+CREATE UNIQUE INDEX "dump_questions_id_content_package_id_key" ON "dump_questions"("id", "content_package_id");
+
 -- CreateIndex
 CREATE UNIQUE INDEX "dump_answer_options_question_id_display_order_key" ON "dump_answer_options"("question_id", "display_order");
 
@@ -561,6 +571,8 @@ CREATE UNIQUE INDEX "free_question_selections_certification_id_question_id_key" 
 -- CreateIndex
 CREATE UNIQUE INDEX "free_question_selections_certification_id_display_order_key" ON "free_question_selections"("certification_id", "display_order");
 
+CREATE INDEX "free_selections_package_certification_idx" ON "free_question_selections"("content_package_id", "certification_id");
+
 -- CreateIndex
 CREATE INDEX "import_warnings_import_batch_id_idx" ON "import_warnings"("import_batch_id");
 
@@ -572,6 +584,10 @@ CREATE INDEX "import_warnings_resolved_by_idx" ON "import_warnings"("resolved_by
 
 -- CreateIndex
 CREATE UNIQUE INDEX "orders_order_number_key" ON "orders"("order_number");
+
+CREATE UNIQUE INDEX "orders_id_user_id_certification_id_key" ON "orders"("id", "user_id", "certification_id");
+
+CREATE UNIQUE INDEX "orders_id_currency_key" ON "orders"("id", "currency");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "orders_provider_checkout_id_key" ON "orders"("provider_checkout_id");
@@ -706,7 +722,7 @@ ALTER TABLE "source_documents" ADD CONSTRAINT "source_documents_content_package_
 ALTER TABLE "source_documents" ADD CONSTRAINT "source_documents_uploaded_by_fkey" FOREIGN KEY ("uploaded_by") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "import_batches" ADD CONSTRAINT "import_batches_source_document_id_fkey" FOREIGN KEY ("source_document_id") REFERENCES "source_documents"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "import_batches" ADD CONSTRAINT "import_batches_document_package_fkey" FOREIGN KEY ("source_document_id", "content_package_id") REFERENCES "source_documents"("id", "content_package_id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "import_batches" ADD CONSTRAINT "import_batches_validated_by_fkey" FOREIGN KEY ("validated_by") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -721,7 +737,7 @@ ALTER TABLE "dump_questions" ADD CONSTRAINT "dump_questions_content_package_id_f
 ALTER TABLE "dump_questions" ADD CONSTRAINT "dump_questions_domain_id_fkey" FOREIGN KEY ("domain_id") REFERENCES "certification_domains"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "dump_questions" ADD CONSTRAINT "dump_questions_import_batch_id_fkey" FOREIGN KEY ("import_batch_id") REFERENCES "import_batches"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "dump_questions" ADD CONSTRAINT "dump_questions_batch_package_fkey" FOREIGN KEY ("import_batch_id", "content_package_id") REFERENCES "import_batches"("id", "content_package_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "dump_answer_options" ADD CONSTRAINT "dump_answer_options_question_id_fkey" FOREIGN KEY ("question_id") REFERENCES "dump_questions"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -733,7 +749,9 @@ ALTER TABLE "dump_explanations" ADD CONSTRAINT "dump_explanations_question_id_fk
 ALTER TABLE "free_question_selections" ADD CONSTRAINT "free_question_selections_certification_id_fkey" FOREIGN KEY ("certification_id") REFERENCES "certifications"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "free_question_selections" ADD CONSTRAINT "free_question_selections_question_id_fkey" FOREIGN KEY ("question_id") REFERENCES "dump_questions"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "free_question_selections" ADD CONSTRAINT "free_selections_package_certification_fkey" FOREIGN KEY ("content_package_id", "certification_id") REFERENCES "content_packages"("id", "certification_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "free_question_selections" ADD CONSTRAINT "free_selections_question_package_fkey" FOREIGN KEY ("question_id", "content_package_id") REFERENCES "dump_questions"("id", "content_package_id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "import_warnings" ADD CONSTRAINT "import_warnings_import_batch_id_fkey" FOREIGN KEY ("import_batch_id") REFERENCES "import_batches"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -751,13 +769,13 @@ ALTER TABLE "orders" ADD CONSTRAINT "orders_user_id_fkey" FOREIGN KEY ("user_id"
 ALTER TABLE "orders" ADD CONSTRAINT "orders_certification_id_fkey" FOREIGN KEY ("certification_id") REFERENCES "certifications"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "orders" ADD CONSTRAINT "orders_content_package_id_fkey" FOREIGN KEY ("content_package_id") REFERENCES "content_packages"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "orders" ADD CONSTRAINT "orders_package_certification_fkey" FOREIGN KEY ("content_package_id", "certification_id") REFERENCES "content_packages"("id", "certification_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "payment_events" ADD CONSTRAINT "payment_events_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "refunds" ADD CONSTRAINT "refunds_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "refunds" ADD CONSTRAINT "refunds_order_currency_fkey" FOREIGN KEY ("order_id", "currency") REFERENCES "orders"("id", "currency") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "refunds" ADD CONSTRAINT "refunds_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -769,10 +787,10 @@ ALTER TABLE "user_entitlements" ADD CONSTRAINT "user_entitlements_user_id_fkey" 
 ALTER TABLE "user_entitlements" ADD CONSTRAINT "user_entitlements_certification_id_fkey" FOREIGN KEY ("certification_id") REFERENCES "certifications"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "user_entitlements" ADD CONSTRAINT "user_entitlements_source_order_id_fkey" FOREIGN KEY ("source_order_id") REFERENCES "orders"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "user_entitlements" ADD CONSTRAINT "entitlements_order_user_certification_fkey" FOREIGN KEY ("source_order_id", "user_id", "certification_id") REFERENCES "orders"("id", "user_id", "certification_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "user_entitlements" ADD CONSTRAINT "user_entitlements_content_package_id_fkey" FOREIGN KEY ("content_package_id") REFERENCES "content_packages"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "user_entitlements" ADD CONSTRAINT "entitlements_package_certification_fkey" FOREIGN KEY ("content_package_id", "certification_id") REFERENCES "content_packages"("id", "certification_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "practice_sessions" ADD CONSTRAINT "practice_sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
