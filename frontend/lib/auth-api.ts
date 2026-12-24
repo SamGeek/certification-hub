@@ -12,7 +12,7 @@ const allowedPaths = new Set([
   "/api/auth/reset-password",
 ]);
 
-export async function authRequest(path: string, body: Record<string, string>): Promise<{ message?: string }> {
+export async function authRequest(path: string, body: Record<string, string>): Promise<{ message?: string; csrfToken?: string }> {
   if (!allowedPaths.has(path)) throw new AuthApiError("Endpoint d’authentification invalide.");
 
   const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
