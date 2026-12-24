@@ -121,3 +121,23 @@ database, then run `AUTH_TEST_DATABASE_URL=... npm --prefix backend run test:e2e
 The tests create and delete their own accounts and must never target production.
 Backend CI provisions a disposable loopback-only PostgreSQL service and requires
 this variable so identity tests cannot silently skip in CI.
+
+
+## Administration and roles
+
+Administration uses revocable server-side sessions. Send the session cookie automatically and include the CSRF token returned by `POST /api/auth/login` or `GET /api/auth/me` as `X-CSRF-Token` on POST/PATCH/DELETE requests, together with the configured Origin and `X-Requested-With: certification-hub` header.
+
+- `USER`: standard account.
+- `CONTENT_EDITOR`: certification and content-import/review/publication operations.
+- `ADMIN`: all editor permissions plus global administration. The editor role is inherited effectively; it need not be separately assigned.
+- Only ADMIN can grant/revoke CONTENT_EDITOR or ADMIN through `/api/admin/users/:userId/roles/:role`. The last ADMIN cannot be revoked.
+
+### One-time first administrator bootstrap
+
+1. Register a normal account and verify its email.
+2. Stop public access or run this operation in a controlled deployment environment.
+3. Set `BOOTSTRAP_ADMIN_EMAIL` to that exact verified account and `BOOTSTRAP_ADMIN_CONFIRM=YES`.
+4. Run `cd backend && npm run admin:bootstrap` from an environment with the production `DATABASE_URL`.
+5. Remove `BOOTSTRAP_ADMIN_CONFIRM` immediately. The command refuses to run unless explicitly enabled, refuses if an ADMIN already exists, and only promotes an existing ACTIVE, verified account.
+
+There is no public bootstrap endpoint. Keep `DATABASE_URL` and bootstrap environment variables out of logs and source control. The legacy `ADMIN_DEV_TOKEN` no longer grants administrator access.

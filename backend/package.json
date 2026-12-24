@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "engines": { "node": ">=20.11" },
+  "engines": {
+    "node": ">=20.11"
+  },
   "scripts": {
     "build": "nest build",
     "start": "nest start",
@@ -20,7 +22,8 @@
     "prisma:validate": "prisma validate --schema ../prisma/schema.prisma",
     "prisma:generate": "prisma generate --schema ../prisma/schema.prisma",
     "prisma:migrate:dev": "prisma migrate dev --schema ../prisma/schema.prisma",
-    "prisma:migrate:deploy": "prisma migrate deploy --schema ../prisma/schema.prisma"
+    "prisma:migrate:deploy": "prisma migrate deploy --schema ../prisma/schema.prisma",
+    "admin:bootstrap": "ts-node scripts/bootstrap-admin.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
@@ -57,11 +60,25 @@
     "typescript-eslint": "^8.48.0"
   },
   "jest": {
-    "moduleFileExtensions": ["js", "json", "ts"],
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
     "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",
-    "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "tsconfig.json" }] },
-    "collectCoverageFrom": ["src/**/*.ts", "!src/main.ts"],
+    "transform": {
+      "^.+\\.(t|j)s$": [
+        "ts-jest",
+        {
+          "tsconfig": "tsconfig.json"
+        }
+      ]
+    },
+    "collectCoverageFrom": [
+      "src/**/*.ts",
+      "!src/main.ts"
+    ],
     "coverageDirectory": "coverage",
     "testEnvironment": "node"
   }

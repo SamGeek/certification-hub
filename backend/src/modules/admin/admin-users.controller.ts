@@ -1,8 +1,7 @@
-import { Controller, Delete, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, NotFoundException, Param, ParseUUIDPipe, Post, UseGuards, Req } from '@nestjs/common';
 import { RoleCode } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CsrfGuard, Roles, RolesGuard, SessionAuthGuard, AuthenticatedRequest } from '../auth/authz';
-import { Req } from '@nestjs/common';
 
 @Controller('admin/users')
 @UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
@@ -21,7 +20,7 @@ export class AdminUsersController {
   }
 
   private async changeRole(userId: string, rawRole: string, req: AuthenticatedRequest, grant: boolean) {
-    if (rawRole !== 'CONTENT_EDITOR' && rawRole !== 'ADMIN') throw new Error('Unsupported role');
+    if (rawRole !== 'CONTENT_EDITOR' && rawRole !== 'ADMIN') throw new BadRequestException('Unsupported role');
     const role = rawRole as RoleCode;
     return this.prisma.$transaction(async (tx) => {
       const target = await tx.user.findUnique({ where: { id: userId }, select: { id: true, status: true, emailVerifiedAt: true } });
@@ -32,7 +31,7 @@ export class AdminUsersController {
       } else {
         if (role === 'ADMIN') {
           const count = await tx.userRole.count({ where: { roleId: roleRecord.id } });
-          if (count <= 1) throw new Error('Cannot revoke the last administrator');
+          if (count <= 1) throw new BadRequestException('Cannot revoke the last administrator');
         }
         await tx.userRole.deleteMany({ where: { userId, roleId: roleRecord.id } });
       }

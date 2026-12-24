@@ -46,6 +46,7 @@ export class CsrfGuard implements CanActivate {
   constructor(private readonly auth: AuthService) {}
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
     const allowed = (process.env.CORS_ORIGINS ?? 'http://localhost:3001').split(',').map((v) => v.trim()).filter(Boolean);
     if (!req.headers.origin || !allowed.includes(req.headers.origin) || req.get('X-Requested-With') !== 'certification-hub') {
       throw new ForbiddenException('Invalid request origin');
