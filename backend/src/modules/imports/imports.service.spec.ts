@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
 import { ImportsService } from './imports.service';
+import { MAX_FILE_BYTES, pdfPageCount } from './import-limits';
 
 describe('ImportsService', () => {
   let temporaryDirectory: string;
@@ -31,6 +32,63 @@ describe('ImportsService', () => {
       size: 9,
     }])).rejects.toBeInstanceOf(BadRequestException);
     await expect(readFile(stagedPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('accepts a 50 MiB upload boundary and rejects larger uploads', async () => {
+    const prisma = {
+      contentPackage: { findUnique: jest.fn().mockResolvedValue({ id: 'package-1', status: 'DRAFT' }) },
+      sourceDocument: { findFirst: jest.fn().mockResolvedValue({ id: 'existing' }) },
+    };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+    const stagedPath = join(temporaryDirectory, 'boundary.upload');
+    await writeFile(stagedPath, '%PDF-test');
+    const upload = { path: stagedPath, originalname: 'test.pdf', mimetype: 'application/pdf', size: MAX_FILE_BYTES };
+    await expect(service.createImportGroup('package-1', 'operator-1', [upload])).rejects.toBeInstanceOf(ConflictException);
+    await writeFile(stagedPath, '%PDF-test');
+    await expect(service.createImportGroup('package-1', 'operator-1', [{ ...upload, size: MAX_FILE_BYTES + 1 }]))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(pdfPageCount('Pages: 1000\n')).toBe(1000);
+    expect(() => pdfPageCount('Pages: 1001\n')).toThrow('between 1 and 1000 pages');
+    expect(() => pdfPageCount('Pages: 0\n')).toThrow();
+  });
+
+  it('requires both OCR languages before rasterizing a scanned page', async () => {
+    const previousStorage = process.env.IMPORT_STORAGE_DIR;
+    process.env.IMPORT_STORAGE_DIR = temporaryDirectory;
+    const blobKey = '00000000-0000-4000-8000-000000000001.pdf';
+    await writeFile(join(temporaryDirectory, blobKey), '%PDF-test');
+    const tx = {
+      dumpQuestion: { deleteMany: jest.fn() },
+      importWarning: { deleteMany: jest.fn() },
+      importPageResult: { deleteMany: jest.fn() },
+    };
+    const prisma = {
+      importBatch: {
+        findUnique: jest.fn().mockResolvedValue({ sourceDocument: { blobKey } }),
+        update: jest.fn(),
+      },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+    const internal = service as unknown as {
+      processBatch(id: string): Promise<void>;
+      runTool(command: string, args: string[], timeout: number): Promise<{ stdout: string; stderr: string }>;
+    };
+    const runTool = jest.spyOn(internal, 'runTool').mockImplementation(async (command, args) => {
+      if (command === 'pdfinfo') return { stdout: 'Pages: 1\n', stderr: '' };
+      if (command === 'pdftotext' && args[0] === '-v') return { stdout: '', stderr: 'Poppler' };
+      if (command === 'pdftotext') return { stdout: '', stderr: '' };
+      if (command === 'tesseract') return { stdout: 'eng\n', stderr: '' };
+      throw new Error('Unexpected tool');
+    });
+    try {
+      await expect(internal.processBatch('batch-1')).rejects.toThrow('Missing Tesseract language data: fra');
+      expect(runTool).toHaveBeenCalledWith('tesseract', ['--list-langs'], 10_000);
+      expect(runTool.mock.calls.some(([command]) => command === 'pdftoppm')).toBe(false);
+    } finally {
+      if (previousStorage === undefined) delete process.env.IMPORT_STORAGE_DIR;
+      else process.env.IMPORT_STORAGE_DIR = previousStorage;
+    }
   });
 
   it('rejects an already-imported checksum and removes the staged copy', async () => {

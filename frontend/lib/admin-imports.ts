@@ -104,6 +104,17 @@ export class ImportApiError extends Error {
   }
 }
 
+export function validateImportFiles(files: File[]): string | null {
+  if (files.length < 1 || files.length > 5) return "Sélectionnez entre 1 et 5 fichiers PDF.";
+  if (files.some((file) => !file.name.toLowerCase().endsWith(".pdf") || file.type !== "application/pdf")) {
+    return "Seuls les fichiers PDF sont acceptés.";
+  }
+  if (files.some((file) => file.size === 0 || file.size > 50 * 1024 * 1024)) {
+    return "Chaque PDF doit être non vide et ne pas dépasser 50 Mio.";
+  }
+  return null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {

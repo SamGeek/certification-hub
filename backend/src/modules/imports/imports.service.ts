@@ -28,10 +28,10 @@ import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
 import { parsePageQuestions } from './question-parser';
 import { privateDocumentPath, privateStorageRoot } from './private-storage';
+import { MAX_FILE_BYTES, pdfPageCount } from './import-limits';
+import { selectOcrLanguages } from './ocr-languages';
 
 const executeFile = promisify(execFile);
-const MAX_FILE_BYTES = 12 * 1024 * 1024;
-const MAX_PDF_PAGES = 200;
 
 type StagedUpload = {
   path: string;
@@ -154,7 +154,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           || upload.size < 8
           || upload.size > MAX_FILE_BYTES
         ) {
-          throw new BadRequestException('Each upload must be a non-empty PDF smaller than 12 MB');
+          throw new BadRequestException('Each upload must be a non-empty PDF of at most 50 MiB');
         }
         const handle = await open(upload.path, 'r');
         const signature = Buffer.alloc(5);
@@ -823,10 +823,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     if (!existsSync(documentPath)) throw new Error('Stored PDF is unavailable; retry after restoring the private file');
 
     const info = await this.runTool('pdfinfo', [documentPath], 15_000);
-    const pageCount = Number(info.stdout.match(/^Pages:\s+(\d+)/m)?.[1]);
-    if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > MAX_PDF_PAGES) {
-      throw new Error(`PDF must contain between 1 and ${MAX_PDF_PAGES} pages`);
-    }
+    const pageCount = pdfPageCount(info.stdout);
     const parserVersion = (await this.runTool('pdftotext', ['-v'], 10_000)).stderr
       .split('\n').find((line) => line.trim())?.trim() ?? 'Poppler';
     await this.prisma.importBatch.update({
@@ -841,6 +838,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     });
 
     let hasOcr = false;
+    let ocrLanguages: string | undefined;
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       const extracted = await this.runTool(
         'pdftotext',
@@ -851,6 +849,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       let extractionMethod: ExtractionMethod = ExtractionMethod.PDF_TEXT;
       let warningCodes: string[] = [];
       if (text.replace(/[\s\W_]/g, '').length < 20) {
+        ocrLanguages ??= selectOcrLanguages((await this.runTool('tesseract', ['--list-langs'], 10_000)).stdout);
         const imagePrefix = join(privateStorageRoot(), 'staging', `${batchId}-${pageNumber}-${randomUUID()}`);
         const imagePath = `${imagePrefix}.png`;
         try {
@@ -858,7 +857,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
             '-f', String(pageNumber), '-l', String(pageNumber), '-singlefile', '-png', '-scale-to', '2000',
             documentPath, imagePrefix,
           ], 30_000);
-          const ocr = await this.runTool('tesseract', [imagePath, 'stdout', '-l', 'eng'], 30_000);
+          const ocr = await this.runTool('tesseract', [imagePath, 'stdout', '-l', ocrLanguages], 30_000);
           text = ocr.stdout;
           extractionMethod = ExtractionMethod.OCR;
           warningCodes = ['OCR_TRANSCRIPTION_REQUIRES_REVIEW'];
@@ -948,7 +947,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         status: 'IN_REVIEW',
         parserName: 'Poppler pdftotext + deterministic question pattern parser',
         parserVersion,
-        ocrProvider: hasOcr ? 'Tesseract (English transcription only)' : null,
+        ocrProvider: hasOcr ? 'Tesseract (eng+fra transcription only)' : null,
         ocrVersion,
         pagesTotal: pageCount,
         questionsDetected: totalQuestions,
@@ -1015,6 +1014,11 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       NO_CHOICE_OPTIONS: 'No answer choices were identified in the source text.',
       NO_SUPPLIED_ANSWER: 'No supplied answer key was identified in the source text.',
       ANSWER_KEY_NOT_IN_OPTIONS: 'The supplied answer key does not match an identified choice.',
+      AMBIGUOUS_SUPPLIED_ANSWER: 'The supplied answer could not be matched unambiguously to choice labels.',
+      DUPLICATE_OPTION_LABEL: 'The source contains duplicate choice labels.',
+      MULTIPLE_ANSWER_MARKERS: 'The source contains multiple answer markers; verify the supplied answer.',
+      NUMERIC_LABELS_REQUIRE_REVIEW: 'Numeric labels may be questions or choices; verify the source page.',
+      UNPARSED_SOURCE_TEXT: 'Text before this question was not parsed; review the source page.',
     };
     return messages[code] ?? 'The extracted content requires manual review.';
   }

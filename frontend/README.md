@@ -17,7 +17,7 @@ Set `NEXT_PUBLIC_API_BASE_URL` to the base URL of the NestJS API (for example `h
 
 For local PDF imports, generate a random 32-byte development token (for example, `openssl rand -hex 32`) and set the same value in `ADMIN_DEV_TOKEN` in `backend/.env` and `frontend/.env.local`. Set `ADMIN_API_BASE_URL=http://127.0.0.1:3000` in `.env.local`; do not prefix the token with `NEXT_PUBLIC_`. Configure a dedicated `ADMIN_DEV_OPERATOR_EMAIL` in the backend environment. Start the API and frontend using their development commands: both bind to loopback, and the frontend's same-origin proxy adds the token server-side. Do not expose either server on a public interface.
 
-The backend requires Poppler (`pdfinfo`, `pdftotext`, `pdftoppm`) and Tesseract with English language data. Uploaded PDFs are held outside the public directory in a private local storage directory. Apply the committed Prisma migrations before importing. See the repository [local setup](../README.md#backend-quick-start) for system packages, migration commands, storage location and processing limits.
+The backend requires Poppler (`pdfinfo`, `pdftotext`, `pdftoppm`) and Tesseract with English and French language data. Uploaded PDFs are held outside the public directory in a private local storage directory. Apply the committed Prisma migrations before importing. See the repository [local setup](../README.md#backend-quick-start) for system packages, migration commands, storage location and processing limits.
 
 Available scripts:
 

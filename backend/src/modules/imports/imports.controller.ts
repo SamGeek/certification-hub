@@ -26,6 +26,7 @@ import { privateStorageRoot } from './private-storage';
 import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
 import { ImportsService } from './imports.service';
+import { MAX_FILE_BYTES } from './import-limits';
 import { catchError, from, mergeMap, Observable, throwError } from 'rxjs';
 
 type AdminRequest = { adminUserId?: string };
@@ -60,7 +61,7 @@ const pdfUpload = FilesInterceptor('files', 5, {
     },
     filename: (_request, _file, callback) => callback(null, `${randomUUID()}.upload`),
   }),
-  limits: { fileSize: 12 * 1024 * 1024, files: 5, fields: 0, parts: 5 },
+  limits: { fileSize: MAX_FILE_BYTES, files: 5, fields: 0, parts: 5 },
   fileFilter: (_request, file, callback) => {
     if (file.mimetype !== 'application/pdf' || !file.originalname.toLowerCase().endsWith('.pdf')) {
       callback(new BadRequestException('Only PDF files are accepted'), false);

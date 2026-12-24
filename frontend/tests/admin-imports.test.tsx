@@ -6,7 +6,15 @@ import {
   ImportApiError,
   listImportCertifications,
   uploadImportFiles,
+  validateImportFiles,
 } from "../lib/admin-imports";
+
+test("PDF upload limits allow 50 MiB and reject larger files or too many files", () => {
+  const file = (size: number) => ({ name: "source.pdf", type: "application/pdf", size }) as File;
+  assert.equal(validateImportFiles([file(50 * 1024 * 1024)]), null);
+  assert.match(validateImportFiles([file(50 * 1024 * 1024 + 1)])!, /50 Mio/);
+  assert.match(validateImportFiles(Array.from({ length: 6 }, () => file(1)))!, /1 et 5/);
+});
 
 async function withFetch(
   implementation: typeof fetch,

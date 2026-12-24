@@ -11,6 +11,7 @@ import {
   retryImportGroup,
   saveImportReview,
   validateImportGroup,
+  validateImportFiles,
   uploadImportFiles,
 } from "../../lib/admin-imports";
 import type {
@@ -172,6 +173,11 @@ export function AdminImportWorkspace() {
   async function handleUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedPackageId || selectedFiles.length < 1) return;
+    const fileError = validateImportFiles(selectedFiles);
+    if (fileError) {
+      setError(fileError);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -364,7 +370,7 @@ export function AdminImportWorkspace() {
         </form>
         <form className="upload-form" onSubmit={handleUpload}>
           <label>
-            Fichiers PDF (1 à 5; 12 Mo maximum par fichier)
+            Fichiers PDF (1 à 5; 50 Mio et 1 000 pages maximum par fichier)
             <input
               type="file"
               accept="application/pdf,.pdf"
