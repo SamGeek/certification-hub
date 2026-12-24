@@ -102,7 +102,7 @@ ADD CONSTRAINT pdf_exports_explanations_require_answers
 CHECK (include_explanations = FALSE OR include_answers = TRUE);
 ```
 
-Composite foreign keys enforce selection/question/package/certification consistency, question/batch/source-document package provenance, refund/order currency, and the user and certification of an entitlement's source order. The optional package on an order or entitlement must belong to its certification. Deleting a referenced order or package is restricted rather than clearing required identity columns.
+Composite foreign keys enforce selection/question/package/certification consistency, question/batch/source-document package provenance, batch/import-group package consistency, refund/order currency, and the user and certification of an entitlement's source order. Manual review additions have a unique per-batch idempotency key. The optional package on an order or entitlement must belong to its certification. Deleting a referenced order or package is restricted rather than clearing required identity columns.
 
 The database does not guarantee that a selection's package is currently published, that a question is published, or that a payment or refund workflow is legitimate. See the service contracts below.
 

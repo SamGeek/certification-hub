@@ -18,13 +18,14 @@ export default async function AdminCertificationsPage() {
       <section className="admin-heading">
         <p className="eyebrow">Administration · Catalogue</p>
         <h1>Gestion des certifications</h1>
-        <p>La liste ci-dessous contient uniquement les certifications publiées accessibles via le catalogue public.</p>
+        <p>La liste ci-dessous contient uniquement les certifications publiées accessibles via le catalogue public. L’import PDF est disponible en environnement local protégé.</p>
       </section>
       <div className="notice notice-error" role="status">
         <h2>Accès d’administration indisponible (403)</h2>
-        <p>Les routes de création, modification et publication sont protégées côté serveur et refusées tant que l’identité et les rôles ne sont pas disponibles. Aucune modification ne peut être enregistrée depuis cette interface.</p>
+        <p>Les routes de gestion des certifications restent protégées tant que l’identité et les rôles ne sont pas disponibles. L’import de contenu de développement est limité à localhost et désactivé en production.</p>
       </div>
       <div className="admin-actions">
+        <Link className="button" href="/admin/imports">Importer des banques PDF (local)</Link>
         <Link className="button button-secondary" href="/admin/certifications/new">Consulter le formulaire indisponible</Link>
       </div>
       <section aria-labelledby="published-heading">

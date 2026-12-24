@@ -105,9 +105,11 @@ A versioned snapshot of a certification's imported question bank.
 
 ### import_batches
 - id UUID PK
+- import_group_id FK import_groups NULL for legacy/imports without multi-file grouping
 - source_document_id FK source_documents
 - content_package_id UUID NOT NULL; composite FK (source_document_id, content_package_id) to source_documents
 - status: QUEUED, PROCESSING, IN_REVIEW, APPROVED, PUBLISHED, FAILED, CANCELLED
+- retry_count INTEGER DEFAULT 0
 - parser_name, parser_version
 - ocr_provider, ocr_version NULL
 - pages_total, questions_detected, questions_accepted, warnings_count
@@ -116,6 +118,13 @@ A versioned snapshot of a certification's imported question bank.
 - validated_by FK users NULL
 - created_at
 
+### import_groups
+- id UUID PK
+- content_package_id FK content_packages
+- created_by FK users
+- created_at
+- One group links multiple per-document import_batches; the composite group/package foreign key prevents cross-package grouping.
+
 ### import_page_results
 - id UUID PK
 - import_batch_id FK import_batches
@@ -123,6 +132,7 @@ A versioned snapshot of a certification's imported question bank.
 - extraction_method: PDF_TEXT, OCR, MIXED, FAILED
 - confidence NUMERIC(5,4) CHECK between 0 and 1
 - status: OK, WARNING, FAILED, NEEDS_REVIEW
+- extracted_text TEXT NULL; retained page transcript is accessible only through guarded administration routes
 - warning_codes JSONB DEFAULT []
 - UNIQUE (import_batch_id, page_number)
 
@@ -135,6 +145,7 @@ A versioned snapshot of a certification's imported question bank.
 - import_batch_id; composite FK (import_batch_id, content_package_id) to import_batches, ensuring the source document and question use the same package
 - source_page_start, source_page_end INTEGER NULL
 - source_question_reference TEXT NULL
+- review_idempotency_key UUID NULL; unique with import_batch_id for retry-safe manual additions
 - question_type: SINGLE_CHOICE, MULTIPLE_CHOICE, TRUE_FALSE, ORDERING, OTHER
 - question_text TEXT NOT NULL
 - display_order INTEGER NOT NULL
