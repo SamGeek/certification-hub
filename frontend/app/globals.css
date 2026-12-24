@@ -184,3 +184,21 @@ h2, h3 { line-height: 1.25; }
   .section-heading { align-items: start; flex-direction: column; }
   .card { min-height: auto; }
 }
+
+.auth-page {
+  width: min(100%, 34rem);
+  margin: clamp(2rem, 8vw, 5rem) auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  background: var(--surface);
+}
+.auth-page h1 { margin: 0.25rem 0 0.6rem; font-size: clamp(1.8rem, 5vw, 2.5rem); line-height: 1.15; }
+.auth-page > p:not(.eyebrow) { color: var(--muted); }
+.auth-form { display: grid; gap: 1rem; margin-top: 1.5rem; }
+.auth-form label { display: grid; gap: 0.35rem; font-weight: 700; }
+.auth-form input { width: 100%; min-height: 2.8rem; border: 1px solid #788b99; border-radius: 0.45rem; padding: 0.5rem 0.65rem; background: var(--surface); color: var(--ink); }
+.auth-feedback { margin: 0; border-radius: 0.45rem; padding: 0.75rem; background: #edf4f3; }
+.auth-feedback-error { background: #fff0f0; color: var(--error); }
+.auth-feedback-success { color: #155b42; }
+.auth-back-link { margin-top: 1.25rem; }
