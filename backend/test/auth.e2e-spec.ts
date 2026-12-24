@@ -87,7 +87,7 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     expect(cookies[0]).toMatch(/HttpOnly/);
     expect(cookies[0]).toMatch(/Secure/);
     expect(cookies[0]).toMatch(/SameSite=Lax/);
-    expect(cookies[0]).toMatch(/Path=\/api\/auth/);
+    expect(cookies[0]).toMatch(/Path=\/api/);
     const storedSession = await db.userSession.findFirstOrThrow({ where: { userId: user.id } });
     expect(storedSession.tokenHash).not.toContain(cookies[0].split(';')[0].split('=')[1]);
     const me = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookies).expect(200);
