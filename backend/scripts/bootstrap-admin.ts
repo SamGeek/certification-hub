@@ -1,4 +1,4 @@
-import { PrismaClient, RoleCode } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 
 async function main() {
   const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();

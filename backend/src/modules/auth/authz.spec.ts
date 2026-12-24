@@ -1,6 +1,6 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { RolesGuard, SessionAuthGuard, CsrfGuard, REQUIRED_ROLES } from './authz';
+import { RolesGuard, SessionAuthGuard, CsrfGuard } from './authz';
 import { AuthService } from './auth.service';
 import { digest } from './auth.security';
 
