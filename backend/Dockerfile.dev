@@ -1,0 +1,18 @@
+FROM node:22-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+WORKDIR /workspace/backend
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      poppler-utils \
+      tesseract-ocr \
+      tesseract-ocr-eng \
+      tesseract-ocr-fra \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/package*.json ./
+RUN npm install
+
+WORKDIR /workspace
+CMD ["npm", "--prefix", "backend", "run", "start:dev"]
