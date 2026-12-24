@@ -8,88 +8,63 @@ Multi-certification platform for certification exam preparation.
 - `prisma/schema.prisma`: PostgreSQL data model.
 - `backend/`: NestJS API (modular monolith).
 - `frontend/`: Next.js App Router catalogue and administration shell.
-- `compose.yaml`: local PostgreSQL service.
+- `compose.yaml`: complete local Docker development environment.
 
-## Backend quick start
+## Local development with Docker (recommended)
 
-Requirements: Node.js 20.11+ (Node.js 22 recommended), npm and Docker Compose.
+Requirements: Docker Desktop with Docker Compose. Node.js, Poppler and Tesseract do not need to be installed on the Mac.
 
-1. Start PostgreSQL:
-
-   ```bash
-   docker compose up -d postgres
-   ```
-
-2. Configure the API:
+1. Create the local environment files:
 
    ```bash
-   cd backend
-   cp .env.example .env
-   npm install
+   cp backend/.env.example backend/.env
+   cp frontend/.env.example frontend/.env.local
    ```
 
-   For local development, set `DATABASE_URL` in `backend/.env` to:
-
-   ```
-   postgresql://postgres:postgres@localhost:5432/certification_hub?schema=public
-   ```
-
-3. Apply the committed migrations and generate Prisma Client:
+2. Generate a local-only token:
 
    ```bash
-   npm run prisma:validate
-   npm run prisma:migrate:deploy
-   npm run prisma:generate
+   openssl rand -hex 32
    ```
 
-4. Start the API:
+   Put the same generated value in `ADMIN_DEV_TOKEN` in both `backend/.env` and `frontend/.env.local`. In `backend/.env`, keep a dedicated `ADMIN_DEV_OPERATOR_EMAIL`. In `frontend/.env.local`, set `ADMIN_API_BASE_URL=http://backend:3000` and `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`. Do not prefix the token with `NEXT_PUBLIC_`, and never commit either environment file.
+
+3. Start the stack:
 
    ```bash
-   npm run start:dev
+   docker compose up --build
    ```
 
-The development API listens on `127.0.0.1`. To use the PDF import workflow, install Poppler (`pdfinfo`, `pdftotext`, `pdftoppm`) and Tesseract with English and French language data. On Debian or Ubuntu:
+   Compose starts PostgreSQL, the Node 22 backend with Poppler and Tesseract English/French, and the Next.js frontend. The backend applies committed Prisma migrations and generates Prisma Client on startup. Source code is bind-mounted for hot reload.
+
+4. Open:
+
+   - Frontend: [http://localhost:3001](http://localhost:3001)
+   - PDF import workspace: [http://localhost:3001/admin/imports](http://localhost:3001/admin/imports)
+   - API health: [http://localhost:3000/api/health](http://localhost:3000/api/health)
+
+The application ports are published only on host loopback. PDF files are stored in the persistent private `import_storage` Docker volume, PostgreSQL data in `postgres_data`. Do not use `docker compose down -v` unless you intentionally want to delete these local databases and imported files.
+
+Useful commands:
 
 ```bash
-sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f frontend
+docker compose exec backend tesseract --list-langs
+docker compose down
 ```
 
-Check `tesseract --list-langs` lists both `eng` and `fra`; if not, install the missing packages and check `TESSDATA_PREFIX`. The production Docker image does not run the local import worker; a separate development environment must install these tools and language packs.
+To stop containers without deleting data, use `docker compose down`. To rebuild after Dockerfile or dependency changes, use `docker compose up --build`.
 
-Set `ADMIN_DEV_OPERATOR_EMAIL` in `backend/.env` to a dedicated local operator address. Generate a random token with `openssl rand -hex 32`, then put the same value in `ADMIN_DEV_TOKEN` in both `backend/.env` and `frontend/.env.local`. Keep these ignored environment files private and never commit the token. The backend provisions this operator and its ADMIN role from server-side configuration; the browser never receives the token or supplies an identity or role. The API creates private storage under `~/.certification-hub/private-imports` by default; an optional `IMPORT_STORAGE_DIR` must be an absolute path.
+### Local PDF import behavior
 
-Start the frontend on localhost:
+The local import workflow requires a random token of at least 32 bytes and a dedicated operator email configured server-side. The backend provisions this operator and its ADMIN role from server-side configuration; the browser never receives the token or supplies an identity or role. The frontend same-origin proxy forwards the token server-side and only accepts loopback browser hosts. Its Docker backend target is restricted to the fixed Compose service name. The API guard remains fail-closed outside development or without the configured token.
 
-```bash
-cd frontend
-npm ci
-cp .env.example .env.local
-```
+The worker processes queued PDFs asynchronously in the API process. Poppler extracts selectable text per page; Tesseract English and French OCR is used only when a page has no meaningful selectable text. OCR is transcription only. Unrecognized layouts and OCR pages require review against the retained page transcript; manual corrections must faithfully reflect the source and must not generate or complete content. Uploads accept up to five PDFs per batch, at most 50 MiB each and 1,000 pages each. Publication requires every file to finish and the batch to be explicitly validated.
 
-Set `ADMIN_DEV_TOKEN` in `.env.local` to the same locally generated token and keep `ADMIN_API_BASE_URL=http://127.0.0.1:3000`. Then run `npm run dev`; the development script binds the interface to `127.0.0.1`. The admin import proxy only operates in development, accepts loopback hosts, and only forwards to a loopback API. The API guard returns 403 outside development or without the configured token; no admin bypass is enabled in production.
+## Running tests
 
-The worker processes queued PDFs asynchronously in the API process. Poppler extracts selectable text per page; Tesseract English and French OCR is used only when a page has no meaningful selectable text. Numbered questions and labeled choices/answer keys are parsed deterministically. Unrecognized layouts and OCR pages require review against the retained page transcript; manual corrections must faithfully reflect the source and must not generate or complete content. Uploads accept up to five PDFs per batch, at most 50 MiB each and 1,000 pages each. Duplicate PDFs within a package are rejected. Failed jobs can be retried idempotently; interrupted jobs are requeued safely. Manual additions are tied to an exact source PDF page and use a persisted idempotency key. Publication requires every file to finish and the batch to be explicitly validated; accepted questions need source wording, at least two choices, and a supplied correct answer.
-
-API endpoints:
-- `GET http://localhost:3000/api/health` — liveness.
-- `GET http://localhost:3000/api/health/ready` — readiness including PostgreSQL.
-- Protected local development import endpoints are under `/api/admin/imports`; source PDFs and extracted question banks are not exposed by public catalogue endpoints.
-
-## Frontend quick start
-
-With the API running, configure and start the frontend in another terminal:
-
-```bash
-cd frontend
-npm ci
-cp .env.example .env.local
-npm run dev
-```
-
-Set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` to the API base URL (locally, `http://localhost:3000`). Frontend scripts, routes, API contract, and local import setup are documented in [`frontend/README.md`](frontend/README.md).
+Backend and frontend scripts are documented in their respective package manifests. CI runs lint, tests and production builds.
 
 Deployments use `prisma migrate deploy`, never `migrate dev`.
-
-## Current implementation status
-
-The backend foundation is scaffolded: NestJS bootstrap, configuration, validation, security headers, CORS, Prisma service/module, PostgreSQL local service and health endpoints. Product modules and business endpoints are implemented incrementally from the approved specifications.
