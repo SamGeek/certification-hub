@@ -1,6 +1,5 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { AuthenticatedRequest, CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
-import { Req } from '@nestjs/common';
+import { CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
 import { CatalogueQueryDto } from './dto/catalogue-query.dto';
 import { CreateCertificationDto } from './dto/create-certification.dto';
 import { UpdateCertificationDto } from './dto/update-certification.dto';
@@ -20,7 +19,7 @@ export class CertificationsController {
   @Post()
   @UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
   @Roles('CONTENT_EDITOR')
-  create(@Body() dto: CreateCertificationDto, @Req() req: AuthenticatedRequest) {
+  create(@Body() dto: CreateCertificationDto) {
     return this.certificationsService.create(dto);
   }
 

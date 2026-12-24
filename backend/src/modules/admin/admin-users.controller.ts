@@ -24,7 +24,8 @@ export class AdminUsersController {
     const role = rawRole as RoleCode;
     return this.prisma.$transaction(async (tx) => {
       const target = await tx.user.findUnique({ where: { id: userId }, select: { id: true, status: true, emailVerifiedAt: true } });
-      if (!target || target.status !== 'ACTIVE' || !target.emailVerifiedAt) throw new Error('Target account must be active and verified');
+      if (!target) throw new NotFoundException('User not found');
+      if (target.status !== 'ACTIVE' || !target.emailVerifiedAt) throw new BadRequestException('Target account must be active and verified');
       const roleRecord = await tx.role.upsert({ where: { code: role }, create: { code: role, name: role === 'ADMIN' ? 'Administrator' : 'Content editor' }, update: {} });
       if (grant) {
         await tx.userRole.upsert({ where: { userId_roleId: { userId, roleId: roleRecord.id } }, create: { userId, roleId: roleRecord.id }, update: {} });
