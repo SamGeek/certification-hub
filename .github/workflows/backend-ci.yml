@@ -19,6 +19,22 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: identity_ci
+          POSTGRES_DB: identity_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U identity_ci -d identity_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://identity_ci@127.0.0.1:5432/identity_ci?schema=public
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +48,12 @@ jobs:
       - name: Generate Prisma Client
         working-directory: backend
         run: npm run prisma:generate
+      - name: Validate Prisma schema
+        working-directory: backend
+        run: npm run prisma:validate
+      - name: Apply migrations
+        working-directory: backend
+        run: npm run prisma:migrate:deploy
       - name: Lint
         working-directory: backend
         run: npm run lint
@@ -43,4 +65,6 @@ jobs:
         run: npm test
       - name: E2E tests
         working-directory: backend
+        env:
+          AUTH_TEST_DATABASE_URL: postgresql://identity_ci@127.0.0.1:5432/identity_ci?schema=public
         run: npm run test:e2e

@@ -4,6 +4,7 @@ node_modules/
 dist/
 **/dist/
 coverage/
+backend/.local-auth-mail/
 
 # Environment and secrets
 .env
