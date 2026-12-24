@@ -6,6 +6,7 @@ export class AuthApiError extends Error {
 }
 
 const allowedPaths = new Set([
+  "/api/auth/login",
   "/api/auth/verify-email",
   "/api/auth/forgot-password",
   "/api/auth/reset-password",
