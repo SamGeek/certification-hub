@@ -27,6 +27,7 @@ export class AdminUsersController {
       if (!target) throw new NotFoundException('User not found');
       if (target.status !== 'ACTIVE' || !target.emailVerifiedAt) throw new BadRequestException('Target account must be active and verified');
       const roleRecord = await tx.role.upsert({ where: { code: role }, create: { code: role, name: role === 'ADMIN' ? 'Administrator' : 'Content editor' }, update: {} });
+      await tx.$queryRaw`SELECT id FROM roles WHERE id = ${roleRecord.id}::uuid FOR UPDATE`;
       if (grant) {
         await tx.userRole.upsert({ where: { userId_roleId: { userId, roleId: roleRecord.id } }, create: { userId, roleId: roleRecord.id }, update: {} });
       } else {

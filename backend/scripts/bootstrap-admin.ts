@@ -14,6 +14,7 @@ async function main() {
         throw new Error('The target must be an existing active, email-verified account with a password. Register and verify it first.');
       }
       const role = await tx.role.upsert({ where: { code: 'ADMIN' }, create: { code: 'ADMIN', name: 'Administrator' }, update: {} });
+      await tx.$queryRaw`SELECT id FROM roles WHERE id = ${role.id}::uuid FOR UPDATE`;
       await tx.userRole.create({ data: { userId: user.id, roleId: role.id } });
       await tx.auditEvent.create({ data: { actorUserId: user.id, action: 'ADMIN_BOOTSTRAPPED', entityType: 'USER', entityId: user.id, metadata: { email } } });
     });
