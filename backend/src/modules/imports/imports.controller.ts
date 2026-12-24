@@ -1,145 +1,79 @@
 import {
-  BadRequestException,
-  CallHandler,
-  Controller,
-  ExecutionContext,
-  Get,
-  HttpCode,
-  Param,
-  ParseUUIDPipe,
-  NestInterceptor,
-  Post,
-  Query,
-  Req,
-  UploadedFiles,
-  UseGuards,
-  UseInterceptors,
-  Body,
+  BadRequestException, CallHandler, Controller, ExecutionContext, Get, HttpCode, Param,
+  ParseUUIDPipe, NestInterceptor, Post, Query, Req, UploadedFiles, UseGuards,
+  UseInterceptors, Body,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { AdminOnlyGuard } from '../certifications/admin-only.guard';
 import { privateStorageRoot } from './private-storage';
 import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
 import { ImportsService } from './imports.service';
 import { MAX_FILE_BYTES } from './import-limits';
 import { catchError, from, mergeMap, Observable, throwError } from 'rxjs';
+import { AuthenticatedRequest, CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
 
-type AdminRequest = { adminUserId?: string };
 type UploadedPdf = { path: string; originalname: string; mimetype: string; size: number };
 
 class StagingCleanupInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     return next.handle().pipe(catchError((error: unknown) => {
       const request = context.switchToHttp().getRequest<{ files?: UploadedPdf[] }>();
-      return from(Promise.all((request.files ?? []).map((file) =>
-        fs.rm(file.path, { force: true }).catch(() => undefined),
-      ))).pipe(mergeMap(() => throwError(() => error)));
+      return from(Promise.all((request.files ?? []).map((file) => fs.rm(file.path, { force: true }).catch(() => undefined))))
+        .pipe(mergeMap(() => throwError(() => error)));
     }));
   }
 }
-
-function actorId(request: AdminRequest): string {
-  if (!request.adminUserId) throw new BadRequestException('The local operator identity is unavailable');
-  return request.adminUserId;
+function actorId(request: AuthenticatedRequest): string {
+  if (!request.authUserId) throw new BadRequestException('Authenticated actor is unavailable');
+  return request.authUserId;
 }
-
 const pdfUpload = FilesInterceptor('files', 5, {
   storage: diskStorage({
     destination: (_request, _file, callback) => {
-      try {
-        const staging = join(privateStorageRoot(), 'staging');
-        mkdirSync(staging, { recursive: true, mode: 0o700 });
-        callback(null, staging);
-      } catch (error) {
-        callback(error as Error, '');
-      }
+      try { const staging = join(privateStorageRoot(), 'staging'); mkdirSync(staging, { recursive: true, mode: 0o700 }); callback(null, staging); }
+      catch (error) { callback(error as Error, ''); }
     },
     filename: (_request, _file, callback) => callback(null, `${randomUUID()}.upload`),
   }),
   limits: { fileSize: MAX_FILE_BYTES, files: 5, fields: 0, parts: 5 },
   fileFilter: (_request, file, callback) => {
     if (file.mimetype !== 'application/pdf' || !file.originalname.toLowerCase().endsWith('.pdf')) {
-      callback(new BadRequestException('Only PDF files are accepted'), false);
-      return;
+      callback(new BadRequestException('Only PDF files are accepted'), false); return;
     }
     callback(null, true);
   },
 });
 
 @Controller('admin/imports')
-@UseGuards(AdminOnlyGuard)
+@UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
+@Roles('CONTENT_EDITOR')
 export class ImportsController {
   constructor(private readonly imports: ImportsService) {}
-
-  @Get('certifications')
-  listCertifications() {
-    return this.imports.listCertifications();
+  @Get('certifications') listCertifications() { return this.imports.listCertifications(); }
+  @Get('packages') listPackages(@Query('certificationId', new ParseUUIDPipe()) id: string) { return this.imports.listPackages(id); }
+  @Post('packages') createPackage(@Body() dto: CreatePackageDto, @Req() req: AuthenticatedRequest) { return this.imports.createPackage(dto, actorId(req)); }
+  @Post('packages/:packageId/files') @HttpCode(202) @UseInterceptors(new StagingCleanupInterceptor(), pdfUpload)
+  uploadFiles(@Param('packageId', new ParseUUIDPipe()) id: string, @UploadedFiles() files: UploadedPdf[] | undefined, @Req() req: AuthenticatedRequest) {
+    return this.imports.createImportGroup(id, actorId(req), files ?? []);
   }
-
-  @Get('packages')
-  listPackages(@Query('certificationId', new ParseUUIDPipe()) certificationId: string) {
-    return this.imports.listPackages(certificationId);
-  }
-
-  @Post('packages')
-  createPackage(@Body() dto: CreatePackageDto, @Req() request: AdminRequest) {
-    return this.imports.createPackage(dto, actorId(request));
-  }
-
-  @Post('packages/:packageId/files')
-  @HttpCode(202)
-  @UseInterceptors(new StagingCleanupInterceptor(), pdfUpload)
-  uploadFiles(
-    @Param('packageId', new ParseUUIDPipe()) packageId: string,
-    @UploadedFiles() files: UploadedPdf[] | undefined,
-    @Req() request: AdminRequest,
-  ) {
-    return this.imports.createImportGroup(packageId, actorId(request), files ?? []);
-  }
-
-  @Get('batches')
-  listBatches() {
-    return this.imports.listImportGroups();
-  }
-
-  @Get('batches/:batchId')
-  getBatch(@Param('batchId', new ParseUUIDPipe()) batchId: string) {
-    return this.imports.getImportGroup(batchId);
-  }
-
-  @Post('batches/:batchId/retry')
-  @HttpCode(202)
-  retryBatch(@Param('batchId', new ParseUUIDPipe()) batchId: string) {
-    return this.imports.retryImportGroup(batchId);
-  }
-
+  @Get('batches') listBatches() { return this.imports.listImportGroups(); }
+  @Get('batches/:batchId') getBatch(@Param('batchId', new ParseUUIDPipe()) id: string) { return this.imports.getImportGroup(id); }
+  @Post('batches/:batchId/retry') @HttpCode(202)
+  retryBatch(@Param('batchId', new ParseUUIDPipe()) id: string) { return this.imports.retryImportGroup(id); }
   @Post('batches/:batchId/review')
-  reviewBatch(
-    @Param('batchId', new ParseUUIDPipe()) batchId: string,
-    @Body() dto: ReviewImportDto,
-    @Req() request: AdminRequest,
-  ) {
-    return this.imports.reviewImportGroup(batchId, actorId(request), dto);
+  reviewBatch(@Param('batchId', new ParseUUIDPipe()) id: string, @Body() dto: ReviewImportDto, @Req() req: AuthenticatedRequest) {
+    return this.imports.reviewImportGroup(id, actorId(req), dto);
   }
-
   @Post('batches/:batchId/validate')
-  validateBatch(
-    @Param('batchId', new ParseUUIDPipe()) batchId: string,
-    @Req() request: AdminRequest,
-  ) {
-    return this.imports.validateImportGroup(batchId, actorId(request));
+  validateBatch(@Param('batchId', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {
+    return this.imports.validateImportGroup(id, actorId(req));
   }
-
   @Post('packages/:packageId/publish')
-  publishPackage(
-    @Param('packageId', new ParseUUIDPipe()) packageId: string,
-    @Req() request: AdminRequest,
-  ) {
-    return this.imports.publishPackage(packageId, actorId(request));
+  publishPackage(@Param('packageId', new ParseUUIDPipe()) id: string, @Req() req: AuthenticatedRequest) {
+    return this.imports.publishPackage(id, actorId(req));
   }
 }
