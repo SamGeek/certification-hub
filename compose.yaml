@@ -40,7 +40,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command: sh -c "npm run prisma:generate && npm run prisma:migrate:deploy && npm run start:dev"
+    command: sh -c "cd backend && npm run prisma:generate && npm run prisma:migrate:deploy && npm run start:dev"
     init: true
 
   frontend:
