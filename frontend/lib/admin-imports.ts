@@ -1,0 +1,209 @@
+export type AdminCertification = {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  provider: { name: string };
+};
+
+export type AdminPackage = {
+  id: string;
+  versionLabel: string;
+  status: string;
+  createdAt?: string;
+  _count?: { documents: number; questions: number };
+};
+
+export type ImportQuestion = {
+  id?: string;
+  sourceFilename?: string;
+  sourcePageStart: number | null;
+  sourcePageEnd: number | null;
+  sourcePageNumber?: number;
+  sourcePageId?: string;
+  idempotencyKey?: string;
+  type: string;
+  questionText: string;
+  reviewStatus: "NEEDS_REVIEW" | "APPROVED" | "REJECTED";
+  answerOptions: Array<{
+    id?: string;
+    optionKey: string | null;
+    optionText: string;
+    isCorrect: boolean | null;
+  }>;
+  explanationText: string | null;
+  warnings: Array<{
+    id: string;
+    severity: string;
+    code: string;
+    message: string;
+    resolvedAt: string | null;
+  }>;
+};
+
+export type ImportPage = {
+  id: string;
+  pageNumber: number;
+  method: string;
+  status: string;
+  confidence: string | null;
+  warningCodes: string[];
+  text: string | null;
+};
+
+export type ImportFile = {
+  id?: string;
+  batchId?: string;
+  filename: string;
+  sizeBytes?: string;
+  status: string;
+  retryCount?: number;
+  pagesTotal: number | null;
+  pagesProcessed?: number;
+  questionsDetected: number;
+  questionsAccepted: number;
+  warningsCount: number;
+  errorSummary: string | null;
+  pages?: ImportPage[];
+  questions?: ImportQuestion[];
+  warnings?: ImportQuestion["warnings"];
+};
+
+export type ImportGroupSummary = {
+  id: string;
+  createdAt: string;
+  status: string;
+  certification: { id: string; code: string; name: string };
+  contentPackage: { id: string; versionLabel: string; status: string };
+  files: ImportFile[];
+};
+
+export type ImportGroupDetails = ImportGroupSummary;
+
+export type ReviewQuestionInput = {
+  id?: string;
+  sourcePageId?: string;
+  idempotencyKey?: string;
+  reviewStatus: ImportQuestion["reviewStatus"];
+  questionText: string;
+  answerOptions: Array<{
+    optionKey?: string | null;
+    optionText: string;
+    isCorrect?: boolean | null;
+  }>;
+  explanationText?: string | null;
+};
+
+export class ImportApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ImportApiError";
+    this.status = status;
+  }
+}
+
+export function validateImportFiles(files: File[]): string | null {
+  if (files.length < 1 || files.length > 5) return "Sélectionnez entre 1 et 5 fichiers PDF.";
+  if (files.some((file) => !file.name.toLowerCase().endsWith(".pdf") || file.type !== "application/pdf")) {
+    return "Seuls les fichiers PDF sont acceptés.";
+  }
+  if (files.some((file) => file.size === 0 || file.size > 50 * 1024 * 1024)) {
+    return "Chaque PDF doit être non vide et ne pas dépasser 50 Mio.";
+  }
+  return null;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/admin/imports${path}`, {
+      ...init,
+      cache: "no-store",
+    });
+  } catch {
+    throw new ImportApiError("The local import API could not be reached", 0);
+  }
+
+  if (!response.ok) {
+    let message = `The import API returned ${response.status}`;
+    try {
+      const body = await response.json() as { message?: string | string[] };
+      if (typeof body.message === "string") message = body.message;
+      else if (Array.isArray(body.message)) message = body.message.join(", ");
+    } catch {
+      // The status remains useful when the server does not return JSON.
+    }
+    throw new ImportApiError(message, response.status);
+  }
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new ImportApiError("The import API returned an invalid response", response.status);
+  }
+}
+
+function jsonBody(value: unknown): RequestInit {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value),
+  };
+}
+
+export function listImportCertifications(): Promise<AdminCertification[]> {
+  return request("/certifications");
+}
+
+export function listImportPackages(certificationId: string): Promise<AdminPackage[]> {
+  return request(`/packages?certificationId=${encodeURIComponent(certificationId)}`);
+}
+
+export function createImportPackage(input: {
+  certificationId: string;
+  versionLabel: string;
+}): Promise<AdminPackage> {
+  return request("/packages", jsonBody(input));
+}
+
+export function uploadImportFiles(packageId: string, files: File[]): Promise<{
+  id: string;
+  status: string;
+  files: Array<{ batchId: string; filename: string }>;
+}> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  return request(`/packages/${encodeURIComponent(packageId)}/files`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function listImportGroups(): Promise<ImportGroupSummary[]> {
+  return request("/batches");
+}
+
+export function getImportGroup(groupId: string): Promise<ImportGroupDetails> {
+  return request(`/batches/${encodeURIComponent(groupId)}`);
+}
+
+export function retryImportGroup(groupId: string): Promise<{ id: string; status: string; queuedFiles: number }> {
+  return request(`/batches/${encodeURIComponent(groupId)}/retry`, { method: "POST" });
+}
+
+export function saveImportReview(groupId: string, data: {
+  questions: ReviewQuestionInput[];
+  resolvedWarningIds: string[];
+  reviewedPageResultIds: string[];
+}): Promise<ImportGroupDetails> {
+  return request(`/batches/${encodeURIComponent(groupId)}/review`, jsonBody(data));
+}
+
+export function validateImportGroup(groupId: string): Promise<ImportGroupDetails> {
+  return request(`/batches/${encodeURIComponent(groupId)}/validate`, { method: "POST" });
+}
+
+export function publishImportPackage(packageId: string): Promise<{ id: string; status: string }> {
+  return request(`/packages/${encodeURIComponent(packageId)}/publish`, { method: "POST" });
+}

@@ -4,6 +4,7 @@ import * as request from 'supertest';
 import { AdminOnlyGuard } from '../src/modules/certifications/admin-only.guard';
 import { CertificationsController } from '../src/modules/certifications/certifications.controller';
 import { CertificationsService } from '../src/modules/certifications/certifications.service';
+import { PrismaService } from '../src/modules/prisma/prisma.service';
 
 describe('Certifications API (e2e)', () => {
   let app: INestApplication;
@@ -18,6 +19,7 @@ describe('Certifications API (e2e)', () => {
       controllers: [CertificationsController],
       providers: [
         { provide: CertificationsService, useValue: service },
+        { provide: PrismaService, useValue: {} },
         AdminOnlyGuard,
       ],
     }).compile();

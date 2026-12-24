@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../backend/node_modules/.prisma/client"
 }
 
 datasource db {
@@ -198,6 +199,7 @@ model User {
   updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
   roles             UserRole[]
   createdPackages   ContentPackage[]  @relation("PackageCreator")
+  importGroups      ImportGroup[]
   approvedPackages  ContentPackage[]  @relation("PackageApprover")
   publishedPackages ContentPackage[]  @relation("PackagePublisher")
   uploadedDocuments SourceDocument[]
@@ -296,22 +298,23 @@ model CertificationDomain {
 }
 
 model ContentPackage {
-  id               String            @id @default(uuid()) @db.Uuid
-  certificationId  String            @map("certification_id") @db.Uuid
-  versionLabel     String            @map("version_label")
-  status           PackageStatus     @default(DRAFT)
-  sourceSummary    String?           @map("source_summary")
-  createdById      String            @map("created_by") @db.Uuid
-  approvedById     String?           @map("approved_by") @db.Uuid
-  publishedById    String?           @map("published_by") @db.Uuid
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  approvedAt       DateTime?         @map("approved_at") @db.Timestamptz(6)
-  publishedAt      DateTime?         @map("published_at") @db.Timestamptz(6)
-  certification    Certification     @relation(fields: [certificationId], references: [id], onDelete: Cascade)
-  creator          User              @relation("PackageCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  approver         User?             @relation("PackageApprover", fields: [approvedById], references: [id], onDelete: SetNull)
-  publisher        User?             @relation("PackagePublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  id               String                  @id @default(uuid()) @db.Uuid
+  certificationId  String                  @map("certification_id") @db.Uuid
+  versionLabel     String                  @map("version_label")
+  status           PackageStatus           @default(DRAFT)
+  sourceSummary    String?                 @map("source_summary")
+  createdById      String                  @map("created_by") @db.Uuid
+  approvedById     String?                 @map("approved_by") @db.Uuid
+  publishedById    String?                 @map("published_by") @db.Uuid
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedAt       DateTime?               @map("approved_at") @db.Timestamptz(6)
+  publishedAt      DateTime?               @map("published_at") @db.Timestamptz(6)
+  certification    Certification           @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  creator          User                    @relation("PackageCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approver         User?                   @relation("PackageApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  publisher        User?                   @relation("PackagePublisher", fields: [publishedById], references: [id], onDelete: SetNull)
   documents        SourceDocument[]
+  importGroups     ImportGroup[]
   questions        DumpQuestion[]
   freeSelections   FreeQuestionSelection[]
   orders           Order[]
@@ -352,9 +355,11 @@ model SourceDocument {
 
 model ImportBatch {
   id                String             @id @default(uuid()) @db.Uuid
+  importGroupId     String?            @map("import_group_id") @db.Uuid
   sourceDocumentId  String             @map("source_document_id") @db.Uuid
   contentPackageId  String             @map("content_package_id") @db.Uuid
   status            ImportStatus       @default(QUEUED)
+  retryCount        Int                @default(0) @map("retry_count")
   parserName        String?            @map("parser_name")
   parserVersion     String?            @map("parser_version")
   ocrProvider       String?            @map("ocr_provider")
@@ -370,15 +375,32 @@ model ImportBatch {
   validatedById     String?            @map("validated_by") @db.Uuid
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   sourceDocument    SourceDocument     @relation(fields: [sourceDocumentId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade, map: "import_batches_document_package_fkey")
+  importGroup       ImportGroup?       @relation(fields: [importGroupId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade)
   validator         User?              @relation("BatchValidator", fields: [validatedById], references: [id], onDelete: SetNull)
   pageResults       ImportPageResult[]
   questions         DumpQuestion[]
   warnings          ImportWarning[]
 
-  @@index([sourceDocumentId])
   @@unique([id, contentPackageId])
+  @@index([sourceDocumentId])
+  @@index([importGroupId])
   @@index([validatedById])
   @@map("import_batches")
+}
+
+model ImportGroup {
+  id               String         @id @default(uuid()) @db.Uuid
+  contentPackageId String         @map("content_package_id") @db.Uuid
+  createdById      String         @map("created_by") @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  batches          ImportBatch[]
+  contentPackage   ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
+  creator          User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([id, contentPackageId])
+  @@index([contentPackageId, createdAt])
+  @@index([createdById])
+  @@map("import_groups")
 }
 
 model ImportPageResult {
@@ -386,6 +408,7 @@ model ImportPageResult {
   importBatchId    String           @map("import_batch_id") @db.Uuid
   pageNumber       Int              @map("page_number")
   extractionMethod ExtractionMethod @map("extraction_method")
+  extractedText    String?          @map("extracted_text") @db.Text
   confidence       Decimal?         @db.Decimal(5, 4)
   status           PageResultStatus @default(OK)
   warningCodes     Json             @default("[]") @map("warning_codes")
@@ -403,6 +426,7 @@ model DumpQuestion {
   sourcePageStart         Int?                    @map("source_page_start")
   sourcePageEnd           Int?                    @map("source_page_end")
   sourceQuestionReference String?                 @map("source_question_reference")
+  reviewIdempotencyKey   String?                 @map("review_idempotency_key") @db.Uuid
   questionType            QuestionType            @map("question_type")
   questionText            String                  @map("question_text") @db.Text
   displayOrder            Int                     @map("display_order")
@@ -420,6 +444,7 @@ model DumpQuestion {
   importWarnings          ImportWarning[]
 
   @@unique([contentPackageId, displayOrder])
+  @@unique([importBatchId, reviewIdempotencyKey])
   @@unique([id, contentPackageId])
   @@index([contentPackageId, isPublished, displayOrder])
   @@index([importBatchId, reviewStatus])
@@ -454,15 +479,15 @@ model DumpExplanation {
 }
 
 model FreeQuestionSelection {
-  id              String        @id @default(uuid()) @db.Uuid
-  certificationId String        @map("certification_id") @db.Uuid
-  contentPackageId String       @map("content_package_id") @db.Uuid
-  questionId      String        @map("question_id") @db.Uuid
-  displayOrder    Int           @map("display_order")
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  certification   Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
-  contentPackage  ContentPackage @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Cascade, map: "free_selections_package_certification_fkey")
-  question        DumpQuestion  @relation(fields: [questionId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade, map: "free_selections_question_package_fkey")
+  id               String         @id @default(uuid()) @db.Uuid
+  certificationId  String         @map("certification_id") @db.Uuid
+  contentPackageId String         @map("content_package_id") @db.Uuid
+  questionId       String         @map("question_id") @db.Uuid
+  displayOrder     Int            @map("display_order")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  certification    Certification  @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  contentPackage   ContentPackage @relation(fields: [contentPackageId, certificationId], references: [id, certificationId], onDelete: Cascade, map: "free_selections_package_certification_fkey")
+  question         DumpQuestion   @relation(fields: [questionId, contentPackageId], references: [id, contentPackageId], onDelete: Cascade, map: "free_selections_question_package_fkey")
 
   @@unique([certificationId, questionId])
   @@unique([certificationId, displayOrder])

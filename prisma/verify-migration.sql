@@ -2,6 +2,7 @@ DO $$
 DECLARE
   missing_constraints TEXT;
   missing_foreign_keys TEXT;
+  missing_import_columns TEXT;
 BEGIN
   SELECT string_agg(expected.table_name || '.' || expected.constraint_name, ', ')
   INTO missing_constraints
@@ -36,6 +37,7 @@ BEGIN
   INTO missing_foreign_keys
   FROM (VALUES
     ('import_batches', 'import_batches_document_package_fkey', ARRAY['source_document_id', 'content_package_id'], 'source_documents', ARRAY['id', 'content_package_id']),
+    ('import_batches', 'import_batches_import_group_id_content_package_id_fkey', ARRAY['import_group_id', 'content_package_id'], 'import_groups', ARRAY['id', 'content_package_id']),
     ('dump_questions', 'dump_questions_batch_package_fkey', ARRAY['import_batch_id', 'content_package_id'], 'import_batches', ARRAY['id', 'content_package_id']),
     ('free_question_selections', 'free_selections_package_certification_fkey', ARRAY['content_package_id', 'certification_id'], 'content_packages', ARRAY['id', 'certification_id']),
     ('free_question_selections', 'free_selections_question_package_fkey', ARRAY['question_id', 'content_package_id'], 'dump_questions', ARRAY['id', 'content_package_id']),
@@ -61,6 +63,39 @@ BEGIN
 
   IF missing_foreign_keys IS NOT NULL THEN
     RAISE EXCEPTION 'Missing, incorrect or unvalidated composite foreign keys: %', missing_foreign_keys;
+  END IF;
+
+  SELECT string_agg(expected.table_name || '.' || expected.column_name, ', ')
+  INTO missing_import_columns
+  FROM (VALUES
+    ('import_batches', 'import_group_id'),
+    ('import_batches', 'retry_count'),
+    ('import_page_results', 'extracted_text'),
+    ('dump_questions', 'review_idempotency_key')
+  ) AS expected(table_name, column_name)
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = to_regclass(format('public.%I', expected.table_name))
+      AND attname = expected.column_name
+      AND NOT attisdropped
+  );
+
+  IF missing_import_columns IS NOT NULL THEN
+    RAISE EXCEPTION 'Missing import workflow columns: %', missing_import_columns;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_index AS i
+    JOIN pg_class AS index_name ON index_name.oid = i.indexrelid
+    WHERE index_name.relname = 'dump_questions_import_batch_id_review_idempotency_key_key'
+      AND i.indrelid = to_regclass('public.dump_questions')
+      AND i.indisunique AND i.indisvalid AND i.indisready
+      AND i.indnkeyatts = 2 AND i.indnatts = 2
+      AND i.indpred IS NULL AND i.indexprs IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Missing or invalid manual question idempotency index';
   END IF;
 
   IF NOT EXISTS (
