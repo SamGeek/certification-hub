@@ -21,13 +21,7 @@ Requirements: Docker Desktop with Docker Compose. Node.js, Poppler and Tesseract
    cp frontend/.env.example frontend/.env.local
    ```
 
-2. Generate a local-only token:
-
-   ```bash
-   openssl rand -hex 32
-   ```
-
-   Put the same generated value in `ADMIN_DEV_TOKEN` in both `backend/.env` and `frontend/.env.local`. In `backend/.env`, keep a dedicated `ADMIN_DEV_OPERATOR_EMAIL`. In `frontend/.env.local`, set `ADMIN_API_BASE_URL=http://backend:3000` and `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`. Do not prefix the token with `NEXT_PUBLIC_`, and never commit either environment file.
+2. In `frontend/.env.local`, set `ADMIN_API_BASE_URL=http://backend:3000` and `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`. Never commit either environment file.
 
 3. Start the stack:
 
@@ -59,7 +53,7 @@ To stop containers without deleting data, use `docker compose down`. To rebuild 
 
 ### Local PDF import behavior
 
-The local import workflow requires a random token of at least 32 bytes and a dedicated operator email configured server-side. The backend provisions this operator and its ADMIN role from server-side configuration; the browser never receives the token or supplies an identity or role. The frontend same-origin proxy forwards the token server-side and only accepts loopback browser hosts. Its Docker backend target is restricted to the fixed Compose service name. The API guard remains fail-closed outside development or without the configured token.
+The local import interface is available only in development and requires a verified, active account with the `CONTENT_EDITOR` or `ADMIN` role. Every operation is authorized by the backend using the HttpOnly session cookie; mutations also require the session-bound CSRF token and a trusted Origin. The same-origin frontend proxy forwards the session and CSRF headers only to the loopback backend or the fixed Docker Compose service. It does not create identities or grant roles.
 
 The worker processes queued PDFs asynchronously in the API process. Poppler extracts selectable text per page; Tesseract English and French OCR is used only when a page has no meaningful selectable text. OCR is transcription only. Unrecognized layouts and OCR pages require review against the retained page transcript; manual corrections must faithfully reflect the source and must not generate or complete content. Uploads accept up to five PDFs per batch, at most 50 MiB each and 1,000 pages each. Publication requires every file to finish and the batch to be explicitly validated.
 
@@ -69,12 +63,27 @@ Backend and frontend scripts are documented in their respective package manifest
 
 Deployments use `prisma migrate deploy`, never `migrate dev`.
 
+### First administrator bootstrap
+
+1. Register an account at [http://localhost:3001/register](http://localhost:3001/register), then use the verification link in `backend/.local-auth-mail`.
+2. Build the backend, then run the one-time command with the exact email of that active, verified account:
+
+   ```bash
+   docker compose exec backend npm --prefix backend run build
+   docker compose exec \
+     -e BOOTSTRAP_ADMIN_CONFIRM=YES \
+     -e BOOTSTRAP_ADMIN_EMAIL=admin@example.test \
+     backend npm --prefix backend run admin:bootstrap
+   ```
+
+The command is closed unless `BOOTSTRAP_ADMIN_CONFIRM=YES` is explicitly supplied. It only promotes an existing active, verified account with a password, refuses if an ADMIN exists or bootstrap has ever completed, serializes concurrent attempts, and records an audit event. It has no HTTP endpoint. The confirmation flag is used only for this invocation; never persist it in an environment file or deployment configuration.
+
 ## Identity API
 
 The backend exposes `POST /api/auth/register` (`email`, `displayName`, `password`),
 `verify-email` (`token`), `resend-verification` (`email`), `login` (`email`,
 `password`), `forgot-password` (`email`), `reset-password` (`token`, `password`),
-and `logout`; `GET /api/auth/me` returns the current profile. Passwords must be
+and `logout`; `GET /api/auth/me` returns the current profile and, for a valid session, the CSRF token needed after a reload. Passwords must be
 12–128 characters. Registration, resend and forgot return the same generic
 response whether an account is eligible or not. Public input cannot set roles,
 status or verification. Verification links expire after 24 hours; reset links
@@ -82,15 +91,19 @@ expire after one hour. New links replace previous links of the same kind.
 
 All POSTs require an exact `Origin` in `CORS_ORIGINS` and the header
 `X-Requested-With: certification-hub`. Login returns `csrfToken` and sets
-HttpOnly, SameSite=Lax cookies scoped to `/api/auth` (Secure except in
-development). Send credentials on requests. Logout additionally requires the
-`X-CSRF-Token` header; `/me` returns the CSRF token for a valid session after a
-page reload. Cookies require a same-site frontend and API; use HTTPS in
-production. `/me` returns effective `roles` and `permissions`: all users get
+HttpOnly, SameSite=Lax cookies scoped to `/api` (Secure except in
+development). Send credentials on requests. Logout and protected admin
+mutations additionally require the `X-CSRF-Token` header; `/me` returns the
+CSRF token for a valid session after a page reload. Cookies require a same-site
+frontend and API; use HTTPS in production. `/me` returns effective `roles` and
+`permissions`: all users get
 `account:read`, CONTENT_EDITOR gets `content:edit`, and ADMIN inherits that
 role and also gets `admin:access`. These describe identity, not a replacement
-for server-side route authorization. Existing admin/import routes remain
-protected by their separate development-only guard.
+for server-side route authorization. Certification writes and import
+operations require `CONTENT_EDITOR` (inherited by `ADMIN`); only `ADMIN` may
+use `POST` or `DELETE /api/admin/users/:userId/roles/:role` to manage
+`CONTENT_EDITOR` and `ADMIN` assignments. Public catalogue and health routes
+remain public.
 
 Set `AUTH_PUBLIC_URL` to the frontend's public HTTPS base URL and configure
 `SMTP_URL` and `SMTP_FROM`. SMTP requires TLS (STARTTLS or SMTPS) with normal
@@ -98,9 +111,8 @@ certificate verification. Credentials belong in environment secrets, not
 source control. In development only, `AUTH_MAIL_DIR` writes private local mail
 files instead of using SMTP; these contain live tokens and must not be shared
 or committed. Delete them after use. The links target `/verify-email` and
-`/reset-password` on the frontend; this change does not implement those pages.
-Avoid logging link query strings, and use a restrictive referrer policy on any
-future pages consuming them.
+`/reset-password` on the frontend. The frontend sets a restrictive referrer
+policy to protect tokens in these links.
 
 Delivery is asynchronous and best-effort, not a durable queue. Failures are
 logged without addresses, links or error details; monitor these warnings and

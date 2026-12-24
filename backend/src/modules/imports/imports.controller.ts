@@ -21,7 +21,7 @@ import { diskStorage } from 'multer';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { AdminOnlyGuard } from '../certifications/admin-only.guard';
+import { AuthenticatedRequest, CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
 import { privateStorageRoot } from './private-storage';
 import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
@@ -29,7 +29,6 @@ import { ImportsService } from './imports.service';
 import { MAX_FILE_BYTES } from './import-limits';
 import { catchError, from, mergeMap, Observable, throwError } from 'rxjs';
 
-type AdminRequest = { adminUserId?: string };
 type UploadedPdf = { path: string; originalname: string; mimetype: string; size: number };
 
 class StagingCleanupInterceptor implements NestInterceptor {
@@ -43,9 +42,9 @@ class StagingCleanupInterceptor implements NestInterceptor {
   }
 }
 
-function actorId(request: AdminRequest): string {
-  if (!request.adminUserId) throw new BadRequestException('The local operator identity is unavailable');
-  return request.adminUserId;
+function actorId(request: AuthenticatedRequest): string {
+  if (!request.authUserId) throw new BadRequestException('Authenticated actor is unavailable');
+  return request.authUserId;
 }
 
 const pdfUpload = FilesInterceptor('files', 5, {
@@ -72,7 +71,8 @@ const pdfUpload = FilesInterceptor('files', 5, {
 });
 
 @Controller('admin/imports')
-@UseGuards(AdminOnlyGuard)
+@UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
+@Roles('CONTENT_EDITOR')
 export class ImportsController {
   constructor(private readonly imports: ImportsService) {}
 
@@ -87,7 +87,7 @@ export class ImportsController {
   }
 
   @Post('packages')
-  createPackage(@Body() dto: CreatePackageDto, @Req() request: AdminRequest) {
+  createPackage(@Body() dto: CreatePackageDto, @Req() request: AuthenticatedRequest) {
     return this.imports.createPackage(dto, actorId(request));
   }
 
@@ -97,7 +97,7 @@ export class ImportsController {
   uploadFiles(
     @Param('packageId', new ParseUUIDPipe()) packageId: string,
     @UploadedFiles() files: UploadedPdf[] | undefined,
-    @Req() request: AdminRequest,
+    @Req() request: AuthenticatedRequest,
   ) {
     return this.imports.createImportGroup(packageId, actorId(request), files ?? []);
   }
@@ -122,7 +122,7 @@ export class ImportsController {
   reviewBatch(
     @Param('batchId', new ParseUUIDPipe()) batchId: string,
     @Body() dto: ReviewImportDto,
-    @Req() request: AdminRequest,
+    @Req() request: AuthenticatedRequest,
   ) {
     return this.imports.reviewImportGroup(batchId, actorId(request), dto);
   }
@@ -130,7 +130,7 @@ export class ImportsController {
   @Post('batches/:batchId/validate')
   validateBatch(
     @Param('batchId', new ParseUUIDPipe()) batchId: string,
-    @Req() request: AdminRequest,
+    @Req() request: AuthenticatedRequest,
   ) {
     return this.imports.validateImportGroup(batchId, actorId(request));
   }
@@ -138,7 +138,7 @@ export class ImportsController {
   @Post('packages/:packageId/publish')
   publishPackage(
     @Param('packageId', new ParseUUIDPipe()) packageId: string,
-    @Req() request: AdminRequest,
+    @Req() request: AuthenticatedRequest,
   ) {
     return this.imports.publishPackage(packageId, actorId(request));
   }

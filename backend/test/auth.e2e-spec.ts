@@ -6,6 +6,7 @@ import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { PrismaModule } from '../src/modules/prisma/prisma.module';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AuthMailer } from '../src/modules/auth/auth.mailer';
+import { AdminModule } from '../src/modules/admin/admin.module';
 
 const database = process.env.AUTH_TEST_DATABASE_URL;
 if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be set in CI');
@@ -13,6 +14,7 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
   let app: INestApplication;
   let db: PrismaService;
   let email: string;
+  let additionalEmails: string[];
   let messages: { email: string; type: string; token: string }[];
   const password = 'correct horse battery staple';
   const origin = 'http://localhost:3001';
@@ -23,7 +25,7 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     process.env.DATABASE_URL = database;
     process.env.NODE_ENV = 'test';
     messages = [];
-    const module = await Test.createTestingModule({ imports: [PrismaModule, AuthModule] })
+    const module = await Test.createTestingModule({ imports: [PrismaModule, AuthModule, AdminModule] })
       .overrideProvider(AuthMailer).useValue({ send: async (recipient: string, type: string, token: string) => { messages.push({ email: recipient, type, token }); } })
       .compile();
     app = module.createNestApplication();
@@ -32,8 +34,8 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     db = module.get(PrismaService);
     await app.init();
   });
-  beforeEach(() => { email = `${randomUUID()}@example.test`; messages = []; });
-  afterEach(async () => { await db.user.deleteMany({ where: { email } }); });
+  beforeEach(() => { email = `${randomUUID()}@example.test`; additionalEmails = []; messages = []; });
+  afterEach(async () => { await db.user.deleteMany({ where: { email: { in: [email, ...additionalEmails] } } }); });
   afterAll(async () => { await app.close(); });
 
   async function registerAndVerify() {
@@ -155,7 +157,7 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookies).expect(401);
   });
 
-  it('does not make the passwordless development operator recoverable by email', async () => {
+  it('does not allow passwordless accounts to request recovery tokens', async () => {
     await db.user.create({ data: { email, status: 'ACTIVE' } });
     await post('resend-verification').send({ email }).expect(200);
     await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
@@ -164,6 +166,62 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     expect(await db.authToken.count({ where: { user: { email } } })).toBe(0);
     expect(messages).toHaveLength(0);
   });
+
+  it('limits role changes to ADMIN, audits changes and protects the last administrator', async () => {
+    await registerAndVerify();
+    const actor = await db.user.findUniqueOrThrow({ where: { email } });
+    const adminRole = await db.role.upsert({ where: { code: 'ADMIN' }, create: { code: 'ADMIN', name: 'Admin' }, update: {} });
+    await db.userRole.create({ data: { userId: actor.id, roleId: adminRole.id } });
+
+    const targetEmail = `${randomUUID()}@example.test`;
+    additionalEmails.push(targetEmail);
+    await post('register').send({ email: targetEmail, displayName: 'Target User', password }).expect(200);
+    await post('verify-email').send({ token: messages.find((message) => message.email === targetEmail)!.token }).expect(200);
+    const target = await db.user.findUniqueOrThrow({ where: { email: targetEmail } });
+    const actorSession = await login();
+    const adminRequest = (
+      method: 'post' | 'delete',
+      userId: string,
+      role: string,
+      cookies: string[],
+      csrf?: string,
+      requestOrigin = origin,
+    ) => {
+      const call = request(app.getHttpServer())[method](`/api/admin/users/${userId}/roles/${role}`)
+        .set('Origin', requestOrigin)
+        .set('X-Requested-With', 'certification-hub')
+        .set('Cookie', cookies);
+      return csrf ? call.set('X-CSRF-Token', csrf) : call;
+    };
+
+    await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies).expect(401);
+    await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf, 'http://localhost:3002').expect(403);
+    await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf).expect(201);
+    const editor = await loginAs(targetEmail);
+    await adminRequest('post', target.id, 'ADMIN', editor.cookies, editor.csrf).expect(403);
+    await adminRequest('post', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf).expect(201);
+    const revocations = await Promise.all([
+      adminRequest('delete', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf),
+      adminRequest('delete', actor.id, 'ADMIN', actorSession.cookies, actorSession.csrf),
+    ]);
+    expect(revocations.filter((response) => response.status === 200)).toHaveLength(1);
+    expect(revocations.some((response) => response.status === 400 || response.status === 403)).toBe(true);
+    expect(await db.userRole.count({ where: { role: { code: 'ADMIN' } } })).toBe(1);
+
+    const audit = await db.auditEvent.findMany({
+      where: { entityId: { in: [target.id, actor.id] }, entityType: 'USER_ROLE' },
+    });
+    expect(audit.map((event) => event.action).sort()).toEqual(['ROLE_GRANTED', 'ROLE_GRANTED', 'ROLE_REVOKED']);
+    expect(audit.every((event) => event.actorUserId === actor.id)).toBe(true);
+  });
+
+  async function loginAs(accountEmail: string) {
+    const response = await post('login').send({ email: accountEmail, password }).expect(200);
+    return {
+      cookies: response.headers['set-cookie'] as unknown as string[],
+      csrf: response.body.csrfToken as string,
+    };
+  }
 
   it('rate limits repeated requests regardless of account existence', async () => {
     const statuses: number[] = [];

@@ -9,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { AdminOnlyGuard } from './admin-only.guard';
+import { CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
 import { CatalogueQueryDto } from './dto/catalogue-query.dto';
 import { CreateCertificationDto } from './dto/create-certification.dto';
 import { UpdateCertificationDto } from './dto/update-certification.dto';
@@ -31,13 +31,15 @@ export class CertificationsController {
   }
 
   @Post()
-  @UseGuards(AdminOnlyGuard)
+  @UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
+  @Roles('CONTENT_EDITOR')
   create(@Body() dto: CreateCertificationDto) {
     return this.certificationsService.create(dto);
   }
 
   @Patch(':id')
-  @UseGuards(AdminOnlyGuard)
+  @UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
+  @Roles('CONTENT_EDITOR')
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateCertificationDto,
@@ -46,7 +48,8 @@ export class CertificationsController {
   }
 
   @Patch(':id/publication')
-  @UseGuards(AdminOnlyGuard)
+  @UseGuards(SessionAuthGuard, RolesGuard, CsrfGuard)
+  @Roles('CONTENT_EDITOR')
   setPublished(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdatePublicationDto,

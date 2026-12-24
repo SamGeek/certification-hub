@@ -45,3 +45,27 @@ test("authentication helper rejects endpoints outside the explicit allowlist", a
     await assert.rejects(authRequest("/api/admin/imports", {}), AuthApiError);
   });
 });
+
+test("registration and logout use fixed endpoints and logout sends the session CSRF token", async () => {
+  let calls = 0;
+  await withApi(async (url, options) => {
+    calls++;
+    assert.equal(options?.credentials, "include");
+    assert.equal(new Headers(options?.headers).get("X-Requested-With"), "certification-hub");
+    if (calls === 1) {
+      assert.equal(String(url), "https://api.example.test/api/auth/register");
+      return Response.json({ message: "If eligible, you will receive an email." });
+    }
+    assert.equal(String(url), "https://api.example.test/api/auth/logout");
+    assert.equal(new Headers(options?.headers).get("X-CSRF-Token"), "session-csrf");
+    return Response.json({ message: "Logged out" });
+  }, async () => {
+    await authRequest("/api/auth/register", {
+      email: "user@example.test",
+      displayName: "User",
+      password: "example-password",
+    });
+    await authRequest("/api/auth/logout", {}, "session-csrf");
+  });
+  assert.equal(calls, 2);
+});

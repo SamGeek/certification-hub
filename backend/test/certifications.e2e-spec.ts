@@ -1,7 +1,8 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
-import { AdminOnlyGuard } from '../src/modules/certifications/admin-only.guard';
+import { CsrfGuard, RolesGuard, SessionAuthGuard } from '../src/modules/auth/authz';
+import { AuthService } from '../src/modules/auth/auth.service';
 import { CertificationsController } from '../src/modules/certifications/certifications.controller';
 import { CertificationsService } from '../src/modules/certifications/certifications.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
@@ -20,7 +21,10 @@ describe('Certifications API (e2e)', () => {
       providers: [
         { provide: CertificationsService, useValue: service },
         { provide: PrismaService, useValue: {} },
-        AdminOnlyGuard,
+        { provide: AuthService, useValue: { session: async () => { throw new UnauthorizedException(); } } },
+        SessionAuthGuard,
+        RolesGuard,
+        CsrfGuard,
       ],
     }).compile();
     app = moduleRef.createNestApplication();
@@ -29,7 +33,7 @@ describe('Certifications API (e2e)', () => {
     await app.init();
   });
 
-  afterAll(async () => app.close());
+  afterAll(async () => { if (app) await app.close(); });
   beforeEach(() => jest.clearAllMocks());
 
   it('GET /api/certifications returns paginated public catalogue', async () => {
@@ -54,20 +58,20 @@ describe('Certifications API (e2e)', () => {
   it('rejects admin writes until server-side Identity/RBAC is integrated', async () => {
     await request(app.getHttpServer()).post('/api/certifications').send({
       providerId: 'provider', code: 'GH-600', slug: 'gh-600', name: 'GH-600', freeQuestionQuota: 10,
-    }).expect(403);
+    }).expect(401);
     expect(service.create).not.toHaveBeenCalled();
   });
 
   it('rejects updates without admin authorization', async () => {
     await request(app.getHttpServer()).patch('/api/certifications/00000000-0000-4000-8000-000000000000')
-      .send({ name: 'New name' }).expect(403);
+      .send({ name: 'New name' }).expect(401);
     expect(service.update).not.toHaveBeenCalled();
   });
 
   it('rejects publication changes without admin authorization', async () => {
     await request(app.getHttpServer())
       .patch('/api/certifications/00000000-0000-4000-8000-000000000000/publication')
-      .send({ status: 'PUBLISHED' }).expect(403);
+      .send({ status: 'PUBLISHED' }).expect(401);
     expect(service.setPublished).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { authRequest, AuthApiError } from "../../lib/auth-api";
 
 type AuthFormProps = { token?: string };
@@ -120,7 +121,83 @@ export function ForgotPasswordForm() {
   );
 }
 
+export function RegisterForm() {
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    setLoading(true);
+    try {
+      const result = await authRequest("/api/auth/register", { email, displayName, password });
+      setMessage(result.message ?? "Si l’inscription est possible, un email de vérification sera envoyé.");
+      setPassword("");
+    } catch (cause) {
+      setError(cause instanceof AuthApiError ? cause.message : "L’inscription a échoué.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="auth-form" onSubmit={submit}>
+      <label>Nom affiché
+        <input type="text" autoComplete="name" minLength={1} maxLength={100} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+      </label>
+      <label>Adresse email
+        <input type="email" autoComplete="email" maxLength={320} required value={email} onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      <label>Mot de passe
+        <input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={(event) => setPassword(event.target.value)} />
+      </label>
+      <button type="submit" disabled={loading}>{loading ? "Création…" : "Créer mon compte"}</button>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {message && <p className="auth-feedback" role="status">{message}</p>}
+    </form>
+  );
+}
+
+export function ResendVerificationForm() {
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    setLoading(true);
+    try {
+      const result = await authRequest("/api/auth/resend-verification", { email });
+      setMessage(result.message ?? "Si un compte est éligible, un email sera envoyé.");
+    } catch (cause) {
+      setError(cause instanceof AuthApiError ? cause.message : "La demande a échoué.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="auth-form" onSubmit={submit}>
+      <label>Adresse email
+        <input type="email" autoComplete="email" maxLength={320} required value={email} onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      <button type="submit" disabled={loading}>{loading ? "Envoi…" : "Renvoyer le lien de vérification"}</button>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {message && <p className="auth-feedback" role="status">{message}</p>}
+    </form>
+  );
+}
+
 export function LoginForm() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -132,7 +209,8 @@ export function LoginForm() {
     setLoading(true);
     try {
       await authRequest("/api/auth/login", { email, password });
-      window.location.assign("/");
+      window.dispatchEvent(new Event("certification-hub:auth-changed"));
+      router.push("/");
     } catch (cause) {
       setError(cause instanceof AuthApiError ? cause.message : "La connexion a échoué.");
     } finally {
