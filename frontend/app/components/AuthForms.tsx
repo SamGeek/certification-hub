@@ -119,3 +119,37 @@ export function ForgotPasswordForm() {
     </form>
   );
 }
+
+export function LoginForm() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      await authRequest("/api/auth/login", { email, password });
+      window.location.assign("/");
+    } catch (cause) {
+      setError(cause instanceof AuthApiError ? cause.message : "La connexion a échoué.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="auth-form" onSubmit={submit}>
+      <label>Adresse email
+        <input type="email" autoComplete="email" maxLength={320} required value={email} onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      <label>Mot de passe
+        <input type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={(event) => setPassword(event.target.value)} />
+      </label>
+      <button type="submit" disabled={loading}>{loading ? "Connexion…" : "Se connecter"}</button>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+    </form>
+  );
+}
