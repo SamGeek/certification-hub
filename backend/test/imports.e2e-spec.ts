@@ -1,10 +1,10 @@
-import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ExecutionContext, INestApplication, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AdminOnlyGuard } from '../src/modules/certifications/admin-only.guard';
+import { CsrfGuard, RolesGuard, SessionAuthGuard } from '../src/modules/auth/authz';
 import { ImportsController } from '../src/modules/imports/imports.controller';
 import { ImportsService } from '../src/modules/imports/imports.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
@@ -31,7 +31,9 @@ describe('Protected PDF import routes (e2e)', () => {
       providers: [
         { provide: ImportsService, useValue: service },
         { provide: PrismaService, useValue: {} },
-        AdminOnlyGuard,
+        { provide: SessionAuthGuard, useValue: { canActivate: () => { throw new UnauthorizedException(); } } },
+        { provide: RolesGuard, useValue: { canActivate: () => true } },
+        { provide: CsrfGuard, useValue: { canActivate: () => true } },
       ],
     }).compile();
     app = moduleRef.createNestApplication();
@@ -55,12 +57,13 @@ describe('Protected PDF import routes (e2e)', () => {
       process.env.IMPORT_STORAGE_DIR = storage;
       const moduleRef = await Test.createTestingModule({
         controllers: [ImportsController],
-        providers: [{ provide: ImportsService, useValue: { createImportGroup } }, { provide: PrismaService, useValue: {} }, AdminOnlyGuard],
-      }).overrideGuard(AdminOnlyGuard).useValue({
-        canActivate(context: ExecutionContext) {
-          context.switchToHttp().getRequest<{ adminUserId: string }>().adminUserId = 'local-operator';
-          return true;
-        },
+        providers: [
+          { provide: ImportsService, useValue: { createImportGroup } },
+          { provide: PrismaService, useValue: {} },
+          { provide: SessionAuthGuard, useValue: { canActivate: (context: ExecutionContext) => { context.switchToHttp().getRequest<{ authUserId: string }>().authUserId = 'test-user'; return true; } } },
+          { provide: RolesGuard, useValue: { canActivate: () => true } },
+          { provide: CsrfGuard, useValue: { canActivate: () => true } },
+        ],
       }).compile();
       app = moduleRef.createNestApplication();
       await app.init();
@@ -89,15 +92,15 @@ describe('Protected PDF import routes (e2e)', () => {
 
   afterAll(async () => app.close());
 
-  it('keeps batch reads forbidden until authenticated admin access is available', async () => {
-    await request(app.getHttpServer()).get('/api/admin/imports/batches').expect(403);
+  it('requires a valid server session for batch reads', async () => {
+    await request(app.getHttpServer()).get('/api/admin/imports/batches').expect(401);
     expect(service.listImportGroups).not.toHaveBeenCalled();
   });
 
-  it('keeps publication forbidden without a trusted local development token', async () => {
+  it('requires a valid server session before publication', async () => {
     await request(app.getHttpServer())
       .post('/api/admin/imports/packages/00000000-0000-4000-8000-000000000000/publish')
-      .expect(403);
+      .expect(401);
     expect(service.publishPackage).not.toHaveBeenCalled();
   });
 });
