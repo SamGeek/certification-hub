@@ -11,7 +11,7 @@ export class AuthController {
   private readonly sessionName = 'ch_session';
   private readonly csrfName = 'ch_csrf';
   private options(httpOnly: boolean) {
-    return { httpOnly, secure: process.env.NODE_ENV !== 'development', sameSite: 'lax' as const, path: '/api/auth' };
+    return { httpOnly, secure: process.env.NODE_ENV !== 'development', sameSite: 'lax' as const, path: '/api' };
   }
 
   @Post('register') @HttpCode(200) @Header('Cache-Control', 'no-store') @UseGuards(AuthRequestGuard)
