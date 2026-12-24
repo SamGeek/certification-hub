@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
@@ -18,6 +19,7 @@ class ReviewOptionDto {
   optionKey?: string | null;
 
   @IsString()
+  @Matches(/\S/)
   @MaxLength(2000)
   optionText!: string;
 

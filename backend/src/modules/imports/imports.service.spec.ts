@@ -147,6 +147,37 @@ describe('ImportsService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('refuses explicit batch validation when an approved question has a blank choice', async () => {
+    const tx = { contentPackage: { update: jest.fn() } };
+    const prisma = {
+      importGroup: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'group-1',
+          batches: [{
+            id: 'batch-1',
+            status: 'IN_REVIEW',
+            questions: [{
+              id: 'question-1',
+              reviewStatus: 'APPROVED',
+              questionText: 'Question with a blank choice',
+              answerOptions: [
+                { isCorrect: true, optionText: ' ' },
+                { isCorrect: false, optionText: 'A valid choice' },
+              ],
+            }],
+            warnings: [],
+            pageResults: [],
+          }],
+        }),
+      },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+
+    await expect(service.validateImportGroup('group-1', 'operator-1')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('uses the exact source page and stable key when a manual-review save is repeated', async () => {
     const reviewGroup = {
       id: 'group-1',
@@ -193,9 +224,8 @@ describe('ImportsService', () => {
       dumpQuestion: {
         findUnique: jest.fn().mockResolvedValue({ id: 'question-existing' }),
         update: jest.fn(),
-        deleteMany: jest.fn(),
       },
-      dumpAnswerOption: { createMany: jest.fn() },
+      dumpAnswerOption: { deleteMany: jest.fn(), createMany: jest.fn() },
       dumpExplanation: { deleteMany: jest.fn() },
       importPageResult: { findMany: jest.fn(), updateMany: jest.fn() },
       importWarning: { findMany: jest.fn(), updateMany: jest.fn() },
@@ -231,6 +261,27 @@ describe('ImportsService', () => {
     expect(tx.dumpQuestion.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'question-existing' },
     }));
-    expect(tx.dumpQuestion.deleteMany).toHaveBeenCalledWith({ where: { questionId: 'question-existing' } });
+    expect(tx.dumpAnswerOption.deleteMany).toHaveBeenCalledWith({ where: { questionId: 'question-existing' } });
+  });
+
+  it('rejects review writes when validation closes the package before the transaction acquires its lock', async () => {
+    const tx = {
+      $queryRaw: jest.fn(),
+      contentPackage: { findUnique: jest.fn().mockResolvedValue({ status: 'APPROVED' }) },
+    };
+    const prisma = {
+      importGroup: {
+        findUnique: jest.fn().mockResolvedValue({
+          contentPackage: { id: 'package-1', certificationId: 'cert-1', status: 'IN_REVIEW' },
+          batches: [{ id: 'batch-1', status: 'IN_REVIEW', questions: [], pageResults: [] }],
+        }),
+      },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+
+    await expect(service.reviewImportGroup('group-1', 'operator-1', { questions: [] }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 });

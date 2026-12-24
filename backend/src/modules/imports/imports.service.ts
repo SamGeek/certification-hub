@@ -606,7 +606,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
                 id: true,
                 reviewStatus: true,
                 questionText: true,
-                answerOptions: { select: { isCorrect: true } },
+                answerOptions: { select: { isCorrect: true, optionText: true } },
               },
             },
             warnings: {
@@ -635,6 +635,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         && (
           !question.questionText.trim()
           || question.answerOptions.length < 2
+          || question.answerOptions.some((option) => !option.optionText.trim())
           || !question.answerOptions.some((option) => option.isCorrect === true)
         ),
       )) {
@@ -661,7 +662,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
               id: true,
               reviewStatus: true,
               questionText: true,
-              answerOptions: { select: { isCorrect: true } },
+              answerOptions: { select: { isCorrect: true, optionText: true } },
             },
           },
           warnings: {
