@@ -6,13 +6,20 @@ export class AuthApiError extends Error {
 }
 
 const allowedPaths = new Set([
+  "/api/auth/register",
+  "/api/auth/resend-verification",
   "/api/auth/login",
   "/api/auth/verify-email",
   "/api/auth/forgot-password",
   "/api/auth/reset-password",
+  "/api/auth/logout",
 ]);
 
-export async function authRequest(path: string, body: Record<string, string>): Promise<{ message?: string; csrfToken?: string }> {
+export async function authRequest(
+  path: string,
+  body: Record<string, string>,
+  csrfToken?: string,
+): Promise<{ message?: string; csrfToken?: string }> {
   if (!allowedPaths.has(path)) throw new AuthApiError("Endpoint d’authentification invalide.");
 
   const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -40,6 +47,7 @@ export async function authRequest(path: string, body: Record<string, string>): P
       headers: {
         "content-type": "application/json",
         "X-Requested-With": "certification-hub",
+          ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       },
       body: JSON.stringify(body),
     });

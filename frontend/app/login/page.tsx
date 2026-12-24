@@ -9,6 +9,7 @@ export default function LoginPage() {
       <p>Connectez-vous pour accéder à votre espace.</p>
       <LoginForm />
       <p className="auth-back-link"><Link href="/forgot-password">Mot de passe oublié ?</Link></p>
+      <p className="auth-back-link"><Link href="/register">Créer un compte</Link></p>
     </section>
   );
 }

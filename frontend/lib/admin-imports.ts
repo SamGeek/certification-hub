@@ -116,10 +116,37 @@ export function validateImportFiles(files: File[]): string | null {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = init?.method ?? "GET";
+  const headers = new Headers(init?.headers);
+  if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+    if (!baseUrl) throw new ImportApiError("L’URL de l’API n’est pas configurée.", 0);
+    let response: Response;
+    try {
+      response = await fetch(new URL("/api/auth/me", baseUrl), {
+        credentials: "include",
+        cache: "no-store",
+      });
+    } catch {
+      throw new ImportApiError("Impossible de vérifier la session.", 0);
+    }
+    if (!response.ok) {
+      throw new ImportApiError("Votre session a expiré. Connectez-vous de nouveau.", response.status);
+    }
+    const identity = await response.json().catch(() => null) as { csrfToken?: unknown } | null;
+    if (!identity || typeof identity.csrfToken !== "string") {
+      throw new ImportApiError("La session ne permet pas cette opération. Connectez-vous de nouveau.", 401);
+    }
+    headers.set("X-CSRF-Token", identity.csrfToken);
+  }
+
   let response: Response;
   try {
     response = await fetch(`/api/admin/imports${path}`, {
       ...init,
+      method,
+      headers,
+      credentials: "include",
       cache: "no-store",
     });
   } catch {

@@ -3,8 +3,7 @@ import { AdminImportWorkspace } from "../../components/AdminImportWorkspace";
 export const dynamic = "force-dynamic";
 
 export default function AdminImportsPage() {
-  const enabled = process.env.NODE_ENV === "development"
-    && Buffer.byteLength(process.env.ADMIN_DEV_TOKEN ?? "") >= 32;
+  const enabled = process.env.NODE_ENV === "development";
 
   return (
     <>
@@ -16,7 +15,7 @@ export default function AdminImportsPage() {
       {!enabled ? (
         <div className="notice notice-error" role="status">
           <h2>Interface locale indisponible</h2>
-          <p>Configurez le jeton de développement local pour accéder à l’import. Les routes d’administration de production restent protégées.</p>
+          <p>Cette interface est réservée au développement local. Une session valide avec le rôle CONTENT_EDITOR ou ADMIN est nécessaire pour chaque opération.</p>
         </div>
       ) : <AdminImportWorkspace />}
     </>

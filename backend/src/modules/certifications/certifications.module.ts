@@ -1,12 +1,11 @@
 import { Module } from '@nestjs/common';
-import { PrismaModule } from '../prisma/prisma.module';
-import { AdminOnlyGuard } from './admin-only.guard';
+import { AuthModule } from '../auth/auth.module';
 import { CertificationsController } from './certifications.controller';
 import { CertificationsService } from './certifications.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [AuthModule],
   controllers: [CertificationsController],
-  providers: [CertificationsService, AdminOnlyGuard],
+  providers: [CertificationsService],
 })
 export class CertificationsModule {}

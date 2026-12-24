@@ -15,11 +15,12 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` to the NestJS API base URL (normally `http://localhost:3000`). For local PDF imports, set the same random 32-byte `ADMIN_DEV_TOKEN` in `backend/.env` and `frontend/.env.local`. The token is server-side only and must never use a `NEXT_PUBLIC_` prefix. Host-based development uses `ADMIN_API_BASE_URL=http://127.0.0.1:3000`; Docker Compose uses the fixed internal service address `http://backend:3000`.
+Set `NEXT_PUBLIC_API_BASE_URL` to the NestJS API base URL (normally `http://localhost:3000`). For local PDF imports, `ADMIN_API_BASE_URL` defaults to `http://127.0.0.1:3000`; Docker Compose sets it to the fixed internal service address `http://backend:3000`. No development token or client-supplied role is used.
 
 ## Routes and API integration
 
-- `/login` — account sign-in.
+- `/register` — public account registration; a verified email is required before sign-in.
+- `/login` — account sign-in and session status/logout.
 - `/verify-email?token=…` — email verification from the account email.
 - `/forgot-password` — request a password-reset email.
 - `/reset-password?token=…` — set a new password from the reset email.
@@ -31,6 +32,6 @@ Set `NEXT_PUBLIC_API_BASE_URL` to the NestJS API base URL (normally `http://loca
 
 Catalogue requests use the API's documented `page`, `limit`, `q`, `provider`, `level`, and `sortOrder` parameters. Only public certification fields are mapped into page data.
 
-The development import screen is enabled only with the server-side token and runs only on localhost. It supports multiple PDFs per batch, asynchronous status/retry, page transcript provenance, manual corrections and a separate explicit validation and publication step. Authentication forms call the backend auth endpoints directly with credentialed requests and the required request-origin marker. Session cookies are HttpOnly; the browser never reads or constructs session tokens. The UI does not store passwords or tokens after submission. Production admin API routes remain fail-closed with 403 until session-based RBAC is implemented.
+The development import screen runs only on localhost and requires a valid CONTENT_EDITOR or ADMIN session for backend access. It supports multiple PDFs per batch, asynchronous status/retry, page transcript provenance, manual corrections and a separate explicit validation and publication step. Authentication forms call backend endpoints directly with credentialed requests and the required request-origin marker. Session cookies are HttpOnly; the browser never reads or constructs session tokens. Session-bound CSRF tokens are obtained from `/api/auth/me` and sent only with mutations. The UI does not store passwords or session tokens after submission.
 
 The current public API does not provide real question counts, objectives/domains, or user entitlements. The interface does not infer or claim any of them.

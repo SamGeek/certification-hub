@@ -49,15 +49,14 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit(): void {
-    if (!this.isLocalImportEnabled()) return;
     this.workerTimer = setInterval(() => {
       void this.processNextQueuedBatch().catch((error: unknown) =>
-        this.logger.error('The local import worker encountered an unexpected error', error),
+        this.logger.error('The import worker encountered an unexpected error', error),
       );
     }, 1500);
     this.workerTimer.unref();
     void this.processNextQueuedBatch().catch((error: unknown) =>
-      this.logger.error('The local import worker failed to start', error),
+      this.logger.error('The import worker failed to start', error),
     );
   }
 
@@ -757,18 +756,12 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private isLocalImportEnabled(): boolean {
-    return process.env.NODE_ENV === 'development'
-      && Boolean(process.env.ADMIN_DEV_TOKEN)
-      && Buffer.byteLength(process.env.ADMIN_DEV_TOKEN ?? '') >= 32;
-  }
-
   private async lockCertification(tx: Prisma.TransactionClient, certificationId: string): Promise<void> {
     await tx.$queryRaw`SELECT id FROM certifications WHERE id = ${certificationId}::uuid FOR UPDATE`;
   }
 
   private async processNextQueuedBatch(): Promise<void> {
-    if (this.processing || !this.isLocalImportEnabled()) return;
+    if (this.processing) return;
     this.processing = true;
     let claimedBatchId: string | null = null;
     try {

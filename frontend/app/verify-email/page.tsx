@@ -1,4 +1,4 @@
-import { VerifyEmailForm } from "../components/AuthForms";
+import { ResendVerificationForm, VerifyEmailForm } from "../components/AuthForms";
 
 type SearchParams = Promise<{ token?: string | string[] }>;
 
@@ -11,6 +11,8 @@ export default async function VerifyEmailPage({ searchParams }: { searchParams: 
       <h1>Vérifier votre adresse email</h1>
       <p>Cette étape permet d’activer votre compte.</p>
       <VerifyEmailForm token={token} />
+      <h2>Besoin d’un nouveau lien ?</h2>
+      <ResendVerificationForm />
     </section>
   );
 }

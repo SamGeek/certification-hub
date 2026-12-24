@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
-import { GET as adminProxyGet } from "../app/api/admin/imports/[...segments]/route";
+import {
+  GET as adminProxyGet,
+  POST as adminProxyPost,
+} from "../app/api/admin/imports/[...segments]/route";
 import {
   ImportApiError,
   listImportCertifications,
@@ -50,7 +53,7 @@ async function withEnvironment(
   }
 }
 
-test("admin import browser calls use same-origin proxy paths and keep token server-side", async () => {
+test("admin import browser calls use same-origin proxy paths", async () => {
   await withFetch(async (input, init) => {
     assert.equal(String(input), "/api/admin/imports/certifications");
     assert.equal(init?.cache, "no-store");
@@ -63,37 +66,51 @@ test("admin import browser calls use same-origin proxy paths and keep token serv
 });
 
 test("multipart upload repeats the private files field and leaves its boundary to fetch", async () => {
-  await withFetch(async (input, init) => {
-    assert.equal(String(input), "/api/admin/imports/packages/pkg-1/files");
-    assert.equal(init?.method, "POST");
-    const body = init?.body as FormData;
-    assert.equal(body.getAll("files").length, 2);
-    assert.equal(new Headers(init?.headers).has("content-type"), false);
-    return Response.json({ id: "group-1", status: "QUEUED", files: [] });
-  }, async () => {
-    await uploadImportFiles("pkg-1", [
-      new File(["%PDF-1"], "first.pdf", { type: "application/pdf" }),
-      new File(["%PDF-2"], "second.pdf", { type: "application/pdf" }),
-    ]);
+  await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "http://localhost:3000" }, async () => {
+    let calls = 0;
+    await withFetch(async (input, init) => {
+      calls++;
+      if (calls === 1) {
+        assert.equal(String(input), "http://localhost:3000/api/auth/me");
+        assert.equal(init?.credentials, "include");
+        return Response.json({ csrfToken: "session-csrf" });
+      }
+      assert.equal(String(input), "/api/admin/imports/packages/pkg-1/files");
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.credentials, "include");
+      assert.equal(new Headers(init?.headers).get("X-CSRF-Token"), "session-csrf");
+      const body = init?.body as FormData;
+      assert.equal(body.getAll("files").length, 2);
+      assert.equal(new Headers(init?.headers).has("content-type"), false);
+      return Response.json({ id: "group-1", status: "QUEUED", files: [] });
+    }, async () => {
+      await uploadImportFiles("pkg-1", [
+        new File(["%PDF-1"], "first.pdf", { type: "application/pdf" }),
+        new File(["%PDF-2"], "second.pdf", { type: "application/pdf" }),
+      ]);
+    });
   });
 });
 
-test("same-origin import proxy adds only its server-configured token on localhost", async () => {
+test("same-origin import proxy forwards the session and CSRF token on localhost", async () => {
   await withEnvironment({
     NODE_ENV: "development",
-    ADMIN_DEV_TOKEN: "x".repeat(32),
     ADMIN_API_BASE_URL: "http://127.0.0.1:3000",
   }, async () => {
     await withFetch(async (input, init) => {
       assert.equal(String(input), "http://127.0.0.1:3000/api/admin/imports/certifications");
-      assert.equal(
-        new Headers(init?.headers).get("authorization"),
-        ["Bea", "rer ", "x".repeat(32)].join(""),
-      );
+      assert.equal(new Headers(init?.headers).has("authorization"), false);
+      assert.equal(new Headers(init?.headers).get("cookie"), "ch_session=session-cookie");
+      assert.equal(new Headers(init?.headers).get("x-csrf-token"), "session-csrf");
+      assert.equal(new Headers(init?.headers).get("x-requested-with"), "certification-hub");
       return Response.json([{ id: "cert-1" }]);
     }, async () => {
       const request = new NextRequest("http://localhost:3001/api/admin/imports/certifications", {
-        headers: { host: "localhost:3001" },
+        headers: {
+          host: "localhost:3001",
+          cookie: "ch_session=session-cookie",
+          "x-csrf-token": "session-csrf",
+        },
       });
       const response = await adminProxyGet(request, { params: Promise.resolve({ segments: ["certifications"] }) });
       assert.equal(response.status, 200);
@@ -105,7 +122,6 @@ test("same-origin import proxy adds only its server-configured token on localhos
 test("import proxy rejects production, non-loopback hosts and non-loopback API targets", async () => {
   await withEnvironment({
     NODE_ENV: "production",
-    ADMIN_DEV_TOKEN: "x".repeat(32),
     ADMIN_API_BASE_URL: "http://127.0.0.1:3000",
   }, async () => {
     await withFetch(async () => assert.fail("Production must not proxy imports"), async () => {
@@ -118,7 +134,6 @@ test("import proxy rejects production, non-loopback hosts and non-loopback API t
 
   await withEnvironment({
     NODE_ENV: "development",
-    ADMIN_DEV_TOKEN: "x".repeat(32),
     ADMIN_API_BASE_URL: "https://external.example",
   }, async () => {
     await withFetch(async () => assert.fail("A non-loopback API must not receive the token"), async () => {
@@ -131,7 +146,6 @@ test("import proxy rejects production, non-loopback hosts and non-loopback API t
 
   await withEnvironment({
     NODE_ENV: "development",
-    ADMIN_DEV_TOKEN: "x".repeat(32),
     ADMIN_API_BASE_URL: "http://127.0.0.1:3000",
   }, async () => {
     await withFetch(async () => assert.fail("Cross-origin browser requests must not use the local token"), async () => {
@@ -143,6 +157,21 @@ test("import proxy rejects production, non-loopback hosts and non-loopback API t
         },
       });
       assert.equal((await adminProxyGet(request, { params: Promise.resolve({ segments: ["certifications"] }) })).status, 404);
+    });
+  });
+});
+
+test("import proxy rejects unsafe requests without a same-origin Origin", async () => {
+  await withEnvironment({
+    NODE_ENV: "development",
+    ADMIN_API_BASE_URL: "http://127.0.0.1:3000",
+  }, async () => {
+    await withFetch(async () => assert.fail("Mutations without an Origin must not be forwarded"), async () => {
+      const request = new NextRequest("http://localhost:3001/api/admin/imports/batches", {
+        method: "POST",
+        headers: { host: "localhost:3001" },
+      });
+      assert.equal((await adminProxyPost(request, { params: Promise.resolve({ segments: ["batches"] }) })).status, 404);
     });
   });
 });

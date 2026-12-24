@@ -1,10 +1,12 @@
-import { ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, UnauthorizedException, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AdminOnlyGuard } from '../src/modules/certifications/admin-only.guard';
+import { CsrfGuard, RolesGuard, SessionAuthGuard } from '../src/modules/auth/authz';
+import { AuthService } from '../src/modules/auth/auth.service';
+import { digest } from '../src/modules/auth/auth.security';
 import { ImportsController } from '../src/modules/imports/imports.controller';
 import { ImportsService } from '../src/modules/imports/imports.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
@@ -31,7 +33,10 @@ describe('Protected PDF import routes (e2e)', () => {
       providers: [
         { provide: ImportsService, useValue: service },
         { provide: PrismaService, useValue: {} },
-        AdminOnlyGuard,
+        { provide: AuthService, useValue: { session: async () => { throw new UnauthorizedException(); } } },
+        SessionAuthGuard,
+        RolesGuard,
+        CsrfGuard,
       ],
     }).compile();
     app = moduleRef.createNestApplication();
@@ -48,6 +53,7 @@ describe('Protected PDF import routes (e2e)', () => {
       await Promise.all(files.map((file) => rm(file.path, { force: true })));
       return { files: files.map((file) => ({ size: file.size })) };
     });
+    const csrf = 'c'.repeat(43);
 
     beforeAll(async () => {
       storage = await mkdtemp(join(tmpdir(), 'upload-boundary-'));
@@ -55,12 +61,24 @@ describe('Protected PDF import routes (e2e)', () => {
       process.env.IMPORT_STORAGE_DIR = storage;
       const moduleRef = await Test.createTestingModule({
         controllers: [ImportsController],
-        providers: [{ provide: ImportsService, useValue: { createImportGroup } }, { provide: PrismaService, useValue: {} }, AdminOnlyGuard],
-      }).overrideGuard(AdminOnlyGuard).useValue({
-        canActivate(context: ExecutionContext) {
-          context.switchToHttp().getRequest<{ adminUserId: string }>().adminUserId = 'local-operator';
-          return true;
-        },
+        providers: [
+          { provide: ImportsService, useValue: { createImportGroup } },
+          { provide: PrismaService, useValue: {} },
+          {
+            provide: AuthService,
+            useValue: {
+              session: async () => ({
+                id: 'test-session',
+                userId: 'test-user',
+                csrfHash: digest(csrf),
+                user: { roles: [{ role: { code: 'CONTENT_EDITOR' } }] },
+              }),
+            },
+          },
+          SessionAuthGuard,
+          RolesGuard,
+          CsrfGuard,
+        ],
       }).compile();
       app = moduleRef.createNestApplication();
       await app.init();
@@ -78,26 +96,34 @@ describe('Protected PDF import routes (e2e)', () => {
       data.write('%PDF-');
       const url = '/admin/imports/packages/00000000-0000-4000-8000-000000000000/files';
       await request(app.getHttpServer()).post(url)
+        .set('Origin', 'http://localhost:3001')
+        .set('X-Requested-With', 'certification-hub')
+        .set('X-CSRF-Token', csrf)
+        .set('Cookie', 'ch_session=test-session')
         .attach('files', data.subarray(0, MAX_FILE_BYTES), { filename: 'source.pdf', contentType: 'application/pdf' })
         .expect(202);
       await request(app.getHttpServer()).post(url)
+        .set('Origin', 'http://localhost:3001')
+        .set('X-Requested-With', 'certification-hub')
+        .set('X-CSRF-Token', csrf)
+        .set('Cookie', 'ch_session=test-session')
         .attach('files', data, { filename: 'source.pdf', contentType: 'application/pdf' })
         .expect(413);
       expect(createImportGroup).toHaveBeenCalledTimes(1);
     }, 30_000);
   });
 
-  afterAll(async () => app.close());
+  afterAll(async () => { if (app) await app.close(); });
 
   it('keeps batch reads forbidden until authenticated admin access is available', async () => {
-    await request(app.getHttpServer()).get('/api/admin/imports/batches').expect(403);
+    await request(app.getHttpServer()).get('/api/admin/imports/batches').expect(401);
     expect(service.listImportGroups).not.toHaveBeenCalled();
   });
 
-  it('keeps publication forbidden without a trusted local development token', async () => {
+  it('requires a valid server session before publication', async () => {
     await request(app.getHttpServer())
       .post('/api/admin/imports/packages/00000000-0000-4000-8000-000000000000/publish')
-      .expect(403);
+      .expect(401);
     expect(service.publishPackage).not.toHaveBeenCalled();
   });
 });

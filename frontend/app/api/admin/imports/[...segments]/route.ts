@@ -9,14 +9,14 @@ function isLoopbackHost(host: string | null): boolean {
 function isSameOriginRequest(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
-  return (!origin || origin === new URL(request.url).origin)
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  return (isRead && !origin || origin === new URL(request.url).origin)
     && (!fetchSite || fetchSite === "same-origin");
 }
 
 function localConfiguration() {
-  const token = process.env.ADMIN_DEV_TOKEN;
   const backend = process.env.ADMIN_API_BASE_URL ?? "http://127.0.0.1:3000";
-  if (process.env.NODE_ENV !== "development" || !token || Buffer.byteLength(token) < 32) {
+  if (process.env.NODE_ENV !== "development") {
     return null;
   }
 
@@ -32,7 +32,7 @@ function localConfiguration() {
     ) {
       return null;
     }
-    return { token, backend: url };
+    return { backend: url };
   } catch {
     return null;
   }
@@ -64,7 +64,14 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
     `/api/admin/imports/${segments.map(encodeURIComponent).join("/")}${new URL(request.url).search}`,
     config.backend,
   );
-  const headers = new Headers({ authorization: ["Bearer ", config.token].join("") });
+  const headers = new Headers();
+  const cookie = request.headers.get("cookie");
+  if (cookie) headers.set("cookie", cookie);
+  const csrf = request.headers.get("x-csrf-token");
+  if (csrf) headers.set("x-csrf-token", csrf);
+  headers.set("x-requested-with", "certification-hub");
+  const origin = request.headers.get("origin");
+  if (origin) headers.set("origin", origin);
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   const contentLength = request.headers.get("content-length");
