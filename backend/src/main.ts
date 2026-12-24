@@ -29,7 +29,9 @@ async function bootstrap(): Promise<void> {
   );
 
   const port = config.get<number>('PORT') ?? 3000;
-  const host = config.get<string>('NODE_ENV') === 'development' ? '127.0.0.1' : '0.0.0.0';
+  // Containers bind to all interfaces internally; Compose publishes only on host loopback.
+  const defaultHost = config.get<string>('NODE_ENV') === 'development' ? '127.0.0.1' : '0.0.0.0';
+  const host = config.get<string>('HOST') ?? defaultHost;
   await app.listen(port, host);
 }
 
