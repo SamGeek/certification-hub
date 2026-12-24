@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,5 +16,58 @@ services:
       timeout: 3s
       retries: 10
 
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.dev
+    container_name: certification-hub-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 3000
+      CORS_ORIGINS: http://localhost:3001
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/certification_hub?schema=public
+      IMPORT_STORAGE_DIR: /data/private-imports
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./backend:/workspace/backend
+      - ./prisma:/workspace/prisma
+      - backend_node_modules:/workspace/backend/node_modules
+      - import_storage:/data/private-imports
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: sh -c "cd backend && npm run prisma:generate && npm run prisma:migrate:deploy && npm run start:dev"
+    init: true
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.dev
+    container_name: certification-hub-frontend
+    env_file:
+      - ./frontend/.env.local
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:3000
+      ADMIN_API_BASE_URL: http://backend:3000
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_node_modules:/workspace/frontend/node_modules
+      - frontend_next:/workspace/frontend/.next
+    depends_on:
+      - backend
+    command: npm run dev -- --hostname 0.0.0.0 --port 3001
+    init: true
+
 volumes:
   postgres_data:
+  backend_node_modules:
+  frontend_node_modules:
+  frontend_next:
+  import_storage:

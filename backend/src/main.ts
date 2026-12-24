@@ -28,8 +28,13 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  const port = config.get<number>('PORT') ?? 3000;
-  const host = config.get<string>('NODE_ENV') === 'development' ? '127.0.0.1' : '0.0.0.0';
+  const port = Number(config.get<string>('PORT') ?? 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be a valid TCP port');
+  }
+  // Containers bind to all interfaces internally; Compose publishes only on host loopback.
+  const defaultHost = config.get<string>('NODE_ENV') === 'development' ? '127.0.0.1' : '0.0.0.0';
+  const host = config.get<string>('HOST') ?? defaultHost;
   await app.listen(port, host);
 }
 

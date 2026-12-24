@@ -22,9 +22,11 @@ function localConfiguration() {
 
   try {
     const url = new URL(backend);
+    // "backend" is the fixed Docker Compose service name, not a user-controlled host.
+    const allowedHosts = ["localhost", "127.0.0.1", "::1", "backend"];
     if (
       url.protocol !== "http:"
-      || !["localhost", "127.0.0.1", "::1"].includes(url.hostname)
+      || !allowedHosts.includes(url.hostname)
       || url.username
       || url.password
     ) {
