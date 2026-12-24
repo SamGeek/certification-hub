@@ -68,3 +68,56 @@ The worker processes queued PDFs asynchronously in the API process. Poppler extr
 Backend and frontend scripts are documented in their respective package manifests. CI runs lint, tests and production builds.
 
 Deployments use `prisma migrate deploy`, never `migrate dev`.
+
+## Identity API
+
+The backend exposes `POST /api/auth/register` (`email`, `displayName`, `password`),
+`verify-email` (`token`), `resend-verification` (`email`), `login` (`email`,
+`password`), `forgot-password` (`email`), `reset-password` (`token`, `password`),
+and `logout`; `GET /api/auth/me` returns the current profile. Passwords must be
+12–128 characters. Registration, resend and forgot return the same generic
+response whether an account is eligible or not. Public input cannot set roles,
+status or verification. Verification links expire after 24 hours; reset links
+expire after one hour. New links replace previous links of the same kind.
+
+All POSTs require an exact `Origin` in `CORS_ORIGINS` and the header
+`X-Requested-With: certification-hub`. Login returns `csrfToken` and sets
+HttpOnly, SameSite=Lax cookies scoped to `/api/auth` (Secure except in
+development). Send credentials on requests. Logout additionally requires the
+`X-CSRF-Token` header; `/me` returns the CSRF token for a valid session after a
+page reload. Cookies require a same-site frontend and API; use HTTPS in
+production. `/me` returns effective `roles` and `permissions`: all users get
+`account:read`, CONTENT_EDITOR gets `content:edit`, and ADMIN inherits that
+role and also gets `admin:access`. These describe identity, not a replacement
+for server-side route authorization. Existing admin/import routes remain
+protected by their separate development-only guard.
+
+Set `AUTH_PUBLIC_URL` to the frontend's public HTTPS base URL and configure
+`SMTP_URL` and `SMTP_FROM`. SMTP requires TLS (STARTTLS or SMTPS) with normal
+certificate verification. Credentials belong in environment secrets, not
+source control. In development only, `AUTH_MAIL_DIR` writes private local mail
+files instead of using SMTP; these contain live tokens and must not be shared
+or committed. Delete them after use. The links target `/verify-email` and
+`/reset-password` on the frontend; this change does not implement those pages.
+Avoid logging link query strings, and use a restrictive referrer policy on any
+future pages consuming them.
+
+Delivery is asynchronous and best-effort, not a durable queue. Failures are
+logged without addresses, links or error details; monitor these warnings and
+configure a reliable SMTP service. Messages can be lost on process shutdown,
+are not automatically retried, and mail configuration errors surface only on
+delivery attempts. Verify SMTP TLS and delivery in the target environment;
+the tests do not exercise an external SMTP server. Generic responses do not
+guarantee constant-time behavior. Per-process IP/route limits (20 requests per 15
+minutes) are a baseline, not a distributed limiter; use a trusted edge limiter
+in multi-instance deployments and account for reverse-proxy IP handling.
+Expired records may need periodic operational
+cleanup. Session expiry is configured with `AUTH_SESSION_TTL_SECONDS` (300 to
+2592000; default 604800). The migration normalizes existing email addresses and
+fails if they collide; resolve duplicate accounts before deployment.
+
+For PostgreSQL identity integration tests, apply migrations to an isolated
+database, then run `AUTH_TEST_DATABASE_URL=... npm --prefix backend run test:e2e`.
+The tests create and delete their own accounts and must never target production.
+Backend CI provisions a disposable loopback-only PostgreSQL service and requires
+this variable so identity tests cannot silently skip in CI.

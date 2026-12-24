@@ -4,6 +4,7 @@ import { HealthModule } from './modules/health/health.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { CertificationsModule } from './modules/certifications/certifications.module';
 import { ImportsModule } from './modules/imports/imports.module';
+import { AuthModule } from './modules/auth/auth.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { ImportsModule } from './modules/imports/imports.module';
     HealthModule,
     CertificationsModule,
     ImportsModule,
+    AuthModule,
   ],
 })
 export class AppModule {}
