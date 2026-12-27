@@ -49,10 +49,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = init?.method ?? "GET";
   const headers = new Headers(init?.headers);
   if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
-    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-    if (!baseUrl) throw new BuilderApiError("L’URL de l’API n’est pas configurée.", 0);
-    const auth = await fetch(new URL("/api/auth/me", baseUrl), { credentials: "include", cache: "no-store" });
-    if (!auth.ok) throw new BuilderApiError("Votre session a expiré.", auth.status);
+    let auth: Response;
+    try {
+      auth = await fetch("/api/gateway/auth/me", { credentials: "include", cache: "no-store" });
+    } catch {
+      throw new BuilderApiError("Impossible de vérifier la session.", 0);
+    }
+    if (!auth.ok) throw new BuilderApiError(auth.status === 401 ? "Votre session a expiré." : "Impossible de vérifier la session.", auth.status);
     const identity = await auth.json().catch(() => null) as { csrfToken?: unknown } | null;
     if (!identity || typeof identity.csrfToken !== "string") throw new BuilderApiError("Session invalide.", 401);
     headers.set("X-CSRF-Token", identity.csrfToken);

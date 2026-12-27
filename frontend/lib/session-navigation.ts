@@ -16,10 +16,8 @@ export function notifySessionChange() {
 }
 
 export async function fetchNavigationSession(): Promise<NavigationSession | null | undefined> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!baseUrl) return undefined;
   try {
-    const response = await fetch(new URL("/api/auth/me", baseUrl), {
+    const response = await fetch("/api/gateway/auth/me", {
       credentials: "include",
       cache: "no-store",
     });

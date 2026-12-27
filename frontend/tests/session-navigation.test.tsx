@@ -26,7 +26,7 @@ test("session lookup handles expiry, missing CSRF, and failures without granting
   process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.test";
   try {
     globalThis.fetch = async (url, init) => {
-      assert.equal(String(url), "https://api.example.test/api/auth/me");
+      assert.equal(String(url), "/api/gateway/auth/me");
       assert.equal(init?.credentials, "include");
       assert.equal(init?.cache, "no-store");
       return Response.json({ email: "user@example.test", permissions: ["account:read", 42] });
