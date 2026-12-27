@@ -8,6 +8,7 @@ import { CertificationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatalogueQueryDto } from './dto/catalogue-query.dto';
 import { CreateCertificationDto } from './dto/create-certification.dto';
+import { CreateProviderDto } from './dto/create-provider.dto';
 import { UpdateCertificationDto } from './dto/update-certification.dto';
 
 const publicCertificationSelect = {
@@ -32,6 +33,27 @@ type PublicCertification = Prisma.CertificationGetPayload<{
 @Injectable()
 export class CertificationsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  findProviders() {
+    return this.prisma.certificationProvider.findMany({
+      select: { id: true, code: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createProvider(dto: CreateProviderDto) {
+    try {
+      return await this.prisma.certificationProvider.create({
+        data: dto,
+        select: { id: true, code: true, name: true },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Provider already exists');
+      }
+      throw error;
+    }
+  }
 
   async findPublic(query: CatalogueQueryDto) {
     const where: Prisma.CertificationWhereInput = {
@@ -78,6 +100,31 @@ export class CertificationsService {
     });
     if (!certification) throw new NotFoundException('Certification not found');
     return this.serialize(certification);
+  }
+
+  async findAdminBySlug(slug: string) {
+    const certification = await this.prisma.certification.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        slug: true,
+        code: true,
+        name: true,
+        providerId: true,
+        status: true,
+        description: true,
+        level: true,
+        freeQuestionQuota: true,
+        completePriceMinor: true,
+        currency: true,
+        availabilityMode: true,
+      },
+    });
+    if (!certification) throw new NotFoundException('Certification not found');
+    return {
+      ...certification,
+      completePriceMinor: certification.completePriceMinor?.toString() ?? null,
+    };
   }
 
   async create(dto: CreateCertificationDto) {

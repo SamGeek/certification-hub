@@ -21,7 +21,7 @@ Requirements: Docker Desktop with Docker Compose. Node.js, Poppler and Tesseract
    cp frontend/.env.example frontend/.env.local
    ```
 
-2. In `frontend/.env.local`, set `ADMIN_API_BASE_URL=http://backend:3000` and `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`. Never commit either environment file.
+2. In `frontend/.env.local`, set `ADMIN_API_BASE_URL=http://backend:3000` and `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`. Compose sets `API_SERVER_BASE_URL=http://backend:3000` for the server-rendered catalogue; `NEXT_PUBLIC_API_BASE_URL` remains browser-reachable localhost. Never commit either environment file.
 
 3. Start the stack:
 
@@ -72,8 +72,8 @@ docker compose exec backend sh -c 'latest_mail=$(ls -t /workspace/backend/.local
 
 To verify the flow manually, open `http://localhost:3001/register`, register
 with an unused address, inspect the newest message and open its verification
-link. The account should then be able to log in. On `/login`, enter the same
-address under “Renvoyer l’email de vérification” to request another link. The
+link. The account should then be able to log in. To request another link,
+follow the link from `/login` to `/resend-verification` and enter the same address. The
 same generic confirmation is shown for eligible and unknown addresses.
 
 To validate SMTP instead of local files, run outside the development Compose
@@ -96,20 +96,93 @@ Backend and frontend scripts are documented in their respective package manifest
 
 Deployments use `prisma migrate deploy`, never `migrate dev`.
 
+### PostgreSQL identity integration tests
+
+These tests change roles and delete accounts, sessions and audit records. Use
+**only disposable test databases**, never the Compose development database or
+production. The auth database must initially have no ADMIN assignments. The
+bootstrap database must be separate, initially have no ADMIN assignments or
+`ADMIN_BOOTSTRAPPED` events, and be named `certification_hub_bootstrap_test`
+(enforced by the test). `DATABASE_URL` and `AUTH_TEST_DATABASE_URL`, if set,
+must name different databases from the bootstrap database. The name alone does
+not make an existing database safe.
+Do not run either suite concurrently against the same databases.
+
+For example, with Docker running, create a separate ephemeral PostgreSQL
+container (this does not use or change the Compose stack or its `.env` files):
+
+```bash
+docker run -d --name certification-hub-test-postgres --rm \
+  -e POSTGRES_USER=test -e POSTGRES_DB=certification_hub_auth_test \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 postgres:16-alpine
+until docker exec certification-hub-test-postgres pg_isready -U test -d certification_hub_auth_test; do sleep 1; done
+docker exec certification-hub-test-postgres createdb -U test certification_hub_bootstrap_test
+TEST_PORT=$(docker port certification-hub-test-postgres 5432/tcp | sed 's/.*://')
+export AUTH_TEST_DATABASE_URL="postgresql://test@127.0.0.1:${TEST_PORT}/certification_hub_auth_test?schema=public"
+export BOOTSTRAP_TEST_DATABASE_URL="postgresql://test@127.0.0.1:${TEST_PORT}/certification_hub_bootstrap_test?schema=public"
+cd backend
+npm install
+npm run prisma:generate
+DATABASE_URL="$AUTH_TEST_DATABASE_URL" npm run prisma:migrate:deploy
+DATABASE_URL="$BOOTSTRAP_TEST_DATABASE_URL" npm run prisma:migrate:deploy
+DATABASE_URL="$AUTH_TEST_DATABASE_URL" npm run test:e2e
+npm run lint
+cd ..
+docker stop certification-hub-test-postgres
+unset AUTH_TEST_DATABASE_URL BOOTSTRAP_TEST_DATABASE_URL TEST_PORT
+```
+
+The container has no persistent volume; stopping it deletes both databases.
+If a command fails, still run `docker stop certification-hub-test-postgres`
+to clean up. With either URL missing the corresponding suite skips locally;
+CI requires both URLs, migrates separate disposable PostgreSQL services and runs
+the full E2E suite. To run just bootstrap, use
+`npm --prefix backend run test:e2e -- --runTestsByPath test/bootstrap-admin.e2e-spec.ts`
+with its URL set as above.
+
 ### First administrator bootstrap
 
-1. Register an account at [http://localhost:3001/register](http://localhost:3001/register), then use the verification link in `backend/.local-auth-mail`.
-2. Build the backend, then run the one-time command with the exact email of that active, verified account:
+Start the Compose stack and wait for the backend to finish applying migrations.
+Register an account with a password at [http://localhost:3001/register](http://localhost:3001/register)
+and verify it using the link in `backend/.local-auth-mail/` as described above.
+The account must be active. Run the following on the host with access to the
+running backend container, substituting the registered email:
 
    ```bash
-   docker compose exec backend npm --prefix backend run build
-   docker compose exec \
+   docker compose exec -w /workspace/backend backend npm run build
+   docker compose exec -w /workspace/backend \
      -e BOOTSTRAP_ADMIN_CONFIRM=YES \
      -e BOOTSTRAP_ADMIN_EMAIL=admin@example.test \
-     backend npm --prefix backend run admin:bootstrap
+     backend npm run admin:bootstrap
    ```
 
-The command is closed unless `BOOTSTRAP_ADMIN_CONFIRM=YES` is explicitly supplied. It only promotes an existing active, verified account with a password, refuses if an ADMIN exists or bootstrap has ever completed, serializes concurrent attempts, and records an audit event. It has no HTTP endpoint. The confirmation flag is used only for this invocation; never persist it in an environment file or deployment configuration.
+The command uses the container's `DATABASE_URL` and requires database access
+and applied migrations. It normalizes the email, locks and rechecks the account,
+and grants ADMIN and records `ADMIN_BOOTSTRAPPED` in one transaction. Competing
+bootstrap attempts are serialized; a failure grants nothing. It refuses to run
+if any ADMIN assignment exists or a bootstrap audit event already exists, even
+if the original ADMIN was subsequently removed. Preserve audit events: deleting
+them undermines the one-time check. Do not modify roles or audit records directly;
+use the authorized administration API. Restrict command and database access to
+trusted operators. There is no HTTP bootstrap endpoint, and the explicit
+`BOOTSTRAP_ADMIN_CONFIRM=YES` is for this invocation only: never persist it in
+an environment file or deployment configuration.
+
+Sign out and sign back in as the promoted account, then open
+[administration](http://localhost:3001/admin/certifications). ADMIN automatically inherits
+CONTENT_EDITOR permissions; no separate editor assignment is required. If the
+command refuses to run, check account verification/status and existing ADMIN
+assignments; do not delete the audit event to retry.
+
+Certification editors can list providers with `GET /api/admin/providers` and
+create one with `POST /api/admin/providers` using `{ "code": "example",
+"name": "Example" }`. Codes use lowercase letters, digits and hyphens (up to
+64 characters); names must be nonblank and at most 200 characters. Both routes
+require an editor session (ADMIN inherits this role); creation also requires the
+standard origin, requested-with and CSRF headers. Providers are not seeded.
+Editors can also use `GET /api/admin/certifications/by-slug/:slug` to retrieve
+the status and submitted fields of a certification, including drafts, for
+recovery after an interrupted creation. The route returns 404 if it is absent.
 
 ## Identity API
 
@@ -163,9 +236,3 @@ Expired records may need periodic operational
 cleanup. Session expiry is configured with `AUTH_SESSION_TTL_SECONDS` (300 to
 2592000; default 604800). The migration normalizes existing email addresses and
 fails if they collide; resolve duplicate accounts before deployment.
-
-For PostgreSQL identity integration tests, apply migrations to an isolated
-database, then run `AUTH_TEST_DATABASE_URL=... npm --prefix backend run test:e2e`.
-The tests create and delete their own accounts and must never target production.
-Backend CI provisions a disposable loopback-only PostgreSQL service and requires
-this variable so identity tests cannot silently skip in CI.

@@ -5,6 +5,7 @@ import { bootstrapFirstAdmin, bootstrapTarget } from './bootstrap-admin';
 describe('bootstrapFirstAdmin', () => {
   const target = {
     id: 'target-id',
+    email: 'admin@example.test',
     status: 'ACTIVE',
     emailVerifiedAt: new Date(),
     passwordHash: '$argon2id$hash',
@@ -47,12 +48,25 @@ describe('bootstrapFirstAdmin', () => {
     });
   });
 
-  it('rejects a target that is not active and verified', async () => {
+  it.each([
+    ['missing', null],
+    ['unverified', { ...target, emailVerifiedAt: null }],
+    ['inactive', { ...target, status: 'SUSPENDED' }],
+    ['without a password', { ...target, passwordHash: null }],
+    ['whose email changed before locking', { ...target, email: 'other@example.test' }],
+  ])('rejects a target %s', async (_label, lockedTarget) => {
     (tx.user.findUnique as jest.Mock).mockReset()
       .mockResolvedValueOnce({ id: target.id })
-      .mockResolvedValueOnce({ ...target, emailVerifiedAt: null });
+      .mockResolvedValueOnce(lockedTarget);
     await expect(bootstrapFirstAdmin(tx, 'admin@example.test')).rejects.toBeInstanceOf(BadRequestException);
     expect(tx.userRole.create).not.toHaveBeenCalled();
+    expect(tx.auditEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing account before creating the role', async () => {
+    (tx.user.findUnique as jest.Mock).mockReset().mockResolvedValue(null);
+    await expect(bootstrapFirstAdmin(tx, 'admin@example.test')).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.role.upsert).not.toHaveBeenCalled();
   });
 
   it('refuses bootstrap if an administrator already exists', async () => {

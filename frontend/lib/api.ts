@@ -55,19 +55,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function apiUrl(path: string, params?: CatalogueQuery): URL {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const setting = typeof window === "undefined" && process.env.API_SERVER_BASE_URL
+    ? "API_SERVER_BASE_URL"
+    : "NEXT_PUBLIC_API_BASE_URL";
+  const baseUrl = setting === "API_SERVER_BASE_URL"
+    ? process.env.API_SERVER_BASE_URL
+    : process.env.NEXT_PUBLIC_API_BASE_URL;
   if (!baseUrl) {
-    throw new ApiError("NEXT_PUBLIC_API_BASE_URL is not configured");
+    throw new ApiError(`${setting} is not configured`);
   }
 
   let base: URL;
   try {
     base = new URL(baseUrl);
   } catch {
-    throw new ApiError("NEXT_PUBLIC_API_BASE_URL is not a valid URL");
+    throw new ApiError(`${setting} is not a valid URL`);
   }
   if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
-    throw new ApiError("NEXT_PUBLIC_API_BASE_URL is not a valid URL");
+    throw new ApiError(`${setting} is not a valid URL`);
   }
 
   let url: URL;

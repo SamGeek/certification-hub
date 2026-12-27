@@ -7,6 +7,7 @@ import { PrismaModule } from '../src/modules/prisma/prisma.module';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { AuthMailer } from '../src/modules/auth/auth.mailer';
 import { AdminModule } from '../src/modules/admin/admin.module';
+import { CertificationsModule } from '../src/modules/certifications/certifications.module';
 
 const database = process.env.AUTH_TEST_DATABASE_URL;
 if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be set in CI');
@@ -25,7 +26,7 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     process.env.DATABASE_URL = database;
     process.env.NODE_ENV = 'test';
     messages = [];
-    const module = await Test.createTestingModule({ imports: [PrismaModule, AuthModule, AdminModule] })
+    const module = await Test.createTestingModule({ imports: [PrismaModule, AuthModule, AdminModule, CertificationsModule] })
       .overrideProvider(AuthMailer).useValue({ send: async (recipient: string, type: string, token: string) => { messages.push({ email: recipient, type, token }); } })
       .compile();
     app = module.createNestApplication();
@@ -33,9 +34,16 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     db = module.get(PrismaService);
     await app.init();
+    if (await db.userRole.count({ where: { role: { code: 'ADMIN' } } })) {
+      throw new Error('AUTH_TEST_DATABASE_URL must point to a dedicated database without ADMIN assignments.');
+    }
   });
   beforeEach(() => { email = `${randomUUID()}@example.test`; additionalEmails = []; messages = []; });
-  afterEach(async () => { await db.user.deleteMany({ where: { email: { in: [email, ...additionalEmails] } } }); });
+  afterEach(async () => {
+    const users = await db.user.findMany({ where: { email: { in: [email, ...additionalEmails] } }, select: { id: true } });
+    await db.auditEvent.deleteMany({ where: { entityType: 'USER_ROLE', entityId: { in: users.map((user) => user.id) } } });
+    await db.user.deleteMany({ where: { id: { in: users.map((user) => user.id) } } });
+  });
   afterAll(async () => { await app.close(); });
 
   async function registerAndVerify() {
@@ -198,14 +206,24 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf, 'http://localhost:3002').expect(403);
     await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf).expect(201);
     const editor = await loginAs(targetEmail);
+    const persistedEditor = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', editor.cookies).expect(200);
+    expect(persistedEditor.body.roles).toContain('CONTENT_EDITOR');
+    expect(persistedEditor.body.roles).not.toContain('ADMIN');
     await adminRequest('post', target.id, 'ADMIN', editor.cookies, editor.csrf).expect(403);
     await adminRequest('post', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf).expect(201);
+    const promotedSession = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', editor.cookies).expect(200);
+    expect(promotedSession.body.roles).toEqual(expect.arrayContaining(['ADMIN', 'CONTENT_EDITOR']));
+    await adminRequest('post', target.id, 'CONTENT_EDITOR', editor.cookies, editor.csrf).expect(201);
     const revocations = await Promise.all([
       adminRequest('delete', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf),
       adminRequest('delete', actor.id, 'ADMIN', actorSession.cookies, actorSession.csrf),
     ]);
     expect(revocations.filter((response) => response.status === 200)).toHaveLength(1);
     expect(revocations.some((response) => response.status === 400 || response.status === 403)).toBe(true);
+    expect(await db.userRole.count({ where: { role: { code: 'ADMIN' } } })).toBe(1);
+    const remaining = await db.userRole.findFirstOrThrow({ where: { role: { code: 'ADMIN' } } });
+    const remainingSession = remaining.userId === actor.id ? actorSession : editor;
+    await adminRequest('delete', remaining.userId, 'ADMIN', remainingSession.cookies, remainingSession.csrf).expect(400);
     expect(await db.userRole.count({ where: { role: { code: 'ADMIN' } } })).toBe(1);
 
     const audit = await db.auditEvent.findMany({
@@ -222,6 +240,50 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
       csrf: response.body.csrfToken as string,
     };
   }
+
+  it('enforces persisted roles and session-bound CSRF on real certification writes', async () => {
+    await registerAndVerify();
+    const user = await db.user.findUniqueOrThrow({ where: { email } });
+    const adminRole = await db.role.upsert({ where: { code: 'ADMIN' }, create: { code: 'ADMIN', name: 'Admin' }, update: {} });
+    await db.userRole.create({ data: { userId: user.id, roleId: adminRole.id } });
+    const admin = await login();
+    const targetEmail = `${randomUUID()}@example.test`;
+    additionalEmails.push(targetEmail);
+    await post('register').send({ email: targetEmail, displayName: 'Target', password }).expect(200);
+    await post('verify-email').send({ token: messages.find((message) => message.email === targetEmail)!.token }).expect(200);
+    const target = await db.user.findUniqueOrThrow({ where: { email: targetEmail } });
+    const targetSession = await loginAs(targetEmail);
+    const provider = await db.certificationProvider.create({ data: { code: randomUUID(), name: 'Integration test' } });
+    const slug = `integration-${randomUUID()}`;
+    const create = (cookies: string[], csrf?: string, code = 'TEST') => {
+      const call = request(app.getHttpServer()).post('/api/certifications')
+        .set('Origin', origin).set('X-Requested-With', 'certification-hub').set('Cookie', cookies)
+        .send({ providerId: provider.id, code, slug: code === 'TEST' ? slug : `${slug}-admin`, name: 'Integration test', freeQuestionQuota: 10 });
+      return csrf ? call.set('X-CSRF-Token', csrf) : call;
+    };
+    const role = (method: 'post' | 'delete') => request(app.getHttpServer())[method](`/api/admin/users/${target.id}/roles/CONTENT_EDITOR`)
+      .set('Origin', origin).set('X-Requested-With', 'certification-hub')
+      .set('Cookie', admin.cookies).set('X-CSRF-Token', admin.csrf);
+    try {
+      await create(targetSession.cookies, targetSession.csrf).expect(403);
+      await create(admin.cookies, admin.csrf, 'ADMIN').expect(201);
+      await role('post').expect(201);
+      expect(await db.userRole.count({ where: { userId: target.id, role: { code: 'CONTENT_EDITOR' } } })).toBe(1);
+      await create(targetSession.cookies).expect(401);
+      await create(targetSession.cookies, admin.csrf).expect(401);
+      expect(await db.certification.count({ where: { slug } })).toBe(0);
+      await create(targetSession.cookies, targetSession.csrf).expect(201);
+      expect(await db.certification.count({ where: { slug } })).toBe(1);
+      await role('delete').expect(200);
+      expect(await db.userRole.count({ where: { userId: target.id, role: { code: 'CONTENT_EDITOR' } } })).toBe(0);
+      await create(targetSession.cookies, targetSession.csrf).expect(403);
+      await post('logout').set('Cookie', admin.cookies).set('X-CSRF-Token', admin.csrf).expect(200);
+      await create(admin.cookies, admin.csrf).expect(401);
+    } finally {
+      await db.certification.deleteMany({ where: { providerId: provider.id } });
+      await db.certificationProvider.delete({ where: { id: provider.id } });
+    }
+  });
 
   it('rate limits repeated requests regardless of account existence', async () => {
     const statuses: number[] = [];

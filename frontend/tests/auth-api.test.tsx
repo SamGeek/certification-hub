@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ResendVerificationForm, requestVerificationEmail } from "../app/components/AuthForms";
 import LoginPage from "../app/login/page";
+import ResendVerificationPage from "../app/resend-verification/page";
 import { authRequest, AuthApiError } from "../lib/auth-api";
 
 async function withApi(fetchImplementation: typeof fetch, run: () => Promise<void>) {
@@ -73,12 +74,17 @@ test("registration and logout use fixed endpoints and logout sends the session C
   assert.equal(calls, 2);
 });
 
-test("login exposes the resend form with accessible email and loading controls", () => {
-  const page = LoginPage() as { props: { children: Array<{ type?: unknown }> } };
-  assert.ok(page.props.children.some((child) => child?.type === ResendVerificationForm));
+test("login links to the dedicated resend form with accessible email and loading controls", () => {
+  const page = LoginPage() as { props: { children: Array<{ type?: unknown; props?: { children?: { props?: { href?: string } } } }> } };
+  assert.ok(!page.props.children.some((child) => child?.type === ResendVerificationForm));
+  const resendPage = ResendVerificationPage() as { props: { children: Array<{ type?: unknown }> } };
+  assert.ok(resendPage.props.children.some((child) => child?.type === ResendVerificationForm));
+  const link = page.props.children.find((child) => child?.props?.children?.props?.href === "/resend-verification");
+  assert.ok(link);
   const markup = renderToStaticMarkup(<ResendVerificationForm />);
   assert.match(markup, /Renvoyer l’email de vérification/);
   assert.match(markup, /type="email"/);
+  assert.match(markup, /required=""/);
   assert.match(markup, /aria-busy="false"/);
 });
 

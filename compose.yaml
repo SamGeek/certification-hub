@@ -56,6 +56,7 @@ services:
     environment:
       NODE_ENV: development
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3000
+      API_SERVER_BASE_URL: http://backend:3000
       ADMIN_API_BASE_URL: http://backend:3000
     ports:
       - "127.0.0.1:3001:3001"

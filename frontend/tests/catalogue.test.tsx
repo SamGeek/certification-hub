@@ -15,6 +15,8 @@ import {
   CatalogueErrorState,
   CatalogueLoadingState,
 } from "../app/components/CatalogueState";
+import AdminCertificationsPage from "../app/admin/certifications/page";
+import NewCertificationPage from "../app/admin/certifications/new/page";
 
 const certification = {
   id: "cert-1",
@@ -36,8 +38,10 @@ async function withApi(
   run: () => Promise<void>,
 ): Promise<void> {
   const previousBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const previousServerBaseUrl = process.env.API_SERVER_BASE_URL;
   const previousFetch = globalThis.fetch;
   process.env.NEXT_PUBLIC_API_BASE_URL = "https://catalog.example.test/";
+  delete process.env.API_SERVER_BASE_URL;
   globalThis.fetch = fetchImplementation;
   try {
     await run();
@@ -45,6 +49,8 @@ async function withApi(
     globalThis.fetch = previousFetch;
     if (previousBaseUrl === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
     else process.env.NEXT_PUBLIC_API_BASE_URL = previousBaseUrl;
+    if (previousServerBaseUrl === undefined) delete process.env.API_SERVER_BASE_URL;
+    else process.env.API_SERVER_BASE_URL = previousServerBaseUrl;
   }
 }
 
@@ -70,6 +76,35 @@ test("catalogue sends backend search, filter and pagination parameters", async (
     assert.equal(result.data[0].slug, "azure-fundamentals");
     assert.equal(result.meta.totalPages, 2);
   });
+});
+
+test("server-rendered catalogue uses the internal API URL when configured", async () => {
+  await withApi(async (url) => {
+    assert.equal(url.toString(), "http://backend:3000/api/certifications");
+    return Response.json({ data: [], meta: { page: 1, limit: 12, total: 0, totalPages: 0 } });
+  }, async () => {
+    process.env.API_SERVER_BASE_URL = "http://backend:3000";
+    await searchCertifications();
+  });
+});
+
+test("administration catalogue reports real results and network errors without a false 403", async () => {
+  await withApi(async () => Response.json({
+    data: [certification], meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+  }), async () => {
+    const markup = renderToStaticMarkup(await AdminCertificationsPage());
+    assert.match(markup, /Azure Fundamentals/);
+    assert.doesNotMatch(markup, /403|identité et les rôles ne sont pas disponibles/);
+  });
+  await withApi(async () => { throw new Error("offline"); }, async () => {
+    const markup = renderToStaticMarkup(await AdminCertificationsPage());
+    assert.match(markup, /Impossible de charger la liste/);
+    assert.match(markup, /could not be reached/);
+    assert.doesNotMatch(markup, /403/);
+  });
+  const creation = renderToStaticMarkup(<NewCertificationPage />);
+  assert.match(creation, /Chargement des providers/);
+  assert.doesNotMatch(creation, /Formulaire non disponible|Formulaire désactivé/);
 });
 
 test("rendered catalogue includes certification navigation and pagination preserving filters", () => {
