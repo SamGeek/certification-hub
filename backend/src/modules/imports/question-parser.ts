@@ -103,7 +103,8 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i], end = starts[i + 1] ?? lines.length;
     const header = lines[start].text.match(explicitQuestionStart) ?? lines[start].text.match(numberedQuestionStart);
-    const body = [...(header?.[2] ? [header[2]] : []), ...lines.slice(start + 1, end).map((line) => line.text)];
+    const headerText = header?.[2]?.trim();
+    const body = [...(headerText && !/^certyiq$/i.test(headerText) ? [headerText] : []), ...lines.slice(start + 1, end).map((line) => line.text)];
     const meaningful = lines.slice(start, end).filter((line) => line.text.trim());
     const parsed = parseQuestionBody(body, meaningful[0]?.page, meaningful[meaningful.length - 1]?.page);
     if (parsed) result.push(parsed);
@@ -111,7 +112,82 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
   return result;
 }
 
-/** Legacy single-page entry point retained for existing callers and unit tests. */
+
+/** Legacy single-page parser retained for compatibility with existing imports/tests. */
 export function parsePageQuestions(pageText: string): ParsedQuestion[] {
-  return parseDocumentQuestions([{ pageNumber: 1, text: pageText }]);
+  const parsed: ParsedQuestion[] = [];
+  let current: {
+    prompt: string[]; options: Array<{ key: string; lines: string[] }>;
+    answers: string[]; explanation: string[];
+    section: 'prompt' | 'option' | 'answer' | 'explanation';
+    warnings: string[]; numericMarker?: string;
+  } | undefined;
+
+  const finish = () => {
+    if (!current) return;
+    const item = current;
+    const keys = item.options.map((option) => option.key);
+    const duplicateKeys = new Set(keys).size !== keys.length;
+    const answerText = item.answers.join(' ').trim();
+    const supplied = answerText && answerKeys.test(answerText)
+      ? answerText.match(/\b[A-F1-9]\b/gi)?.map((key) => key.toUpperCase()) ?? [] : [];
+    const warnings = [...item.warnings];
+    if (!item.options.length) warnings.push('NO_CHOICE_OPTIONS');
+    if (!answerText) warnings.push('NO_SUPPLIED_ANSWER');
+    else if (!supplied.length) warnings.push('AMBIGUOUS_SUPPLIED_ANSWER');
+    if (duplicateKeys) warnings.push('DUPLICATE_OPTION_LABEL');
+    if (keys.some((key) => /^\d$/.test(key))) warnings.push('NUMERIC_LABELS_REQUIRE_REVIEW');
+    if (supplied.some((key) => !keys.includes(key))) warnings.push('ANSWER_KEY_NOT_IN_OPTIONS');
+    const safeAnswers = duplicateKeys || item.warnings.includes('MULTIPLE_ANSWER_MARKERS')
+      || supplied.some((key) => !keys.includes(key)) ? [] : supplied;
+    parsed.push({
+      questionText: item.prompt.join('\n').trim(),
+      questionType: safeAnswers.length > 1 ? 'MULTIPLE_CHOICE' : 'SINGLE_CHOICE',
+      answerOptions: item.options.map((option) => ({
+        optionKey: option.key, optionText: option.lines.join('\n').trim(), isCorrect: safeAnswers.includes(option.key),
+      })),
+      explanationText: item.explanation.join('\n').trim() || null,
+      warnings: [...new Set(warnings)],
+    });
+  };
+
+  const lines = pageText.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (!line) continue;
+    const explicit = line.match(explicitQuestionStart);
+    const numbered = line.match(numberedQuestionStart);
+    const option = line.match(optionLine);
+    const key = (option?.[1] ?? option?.[2])?.toUpperCase();
+    const marker = key && /^\d$/.test(key) ? line.match(/\d\s*([).:-])/)?.[1] : undefined;
+    const numericOption = Boolean(current && option && key && /^\d$/.test(key)
+      && !explicit && !numbered && current.section !== 'answer' && current.section !== 'explanation'
+      && (current.options.length === 0 || current.options.every((choice) => /^\d$/.test(choice.key)))
+      && (!current.numericMarker || current.numericMarker === marker)
+      && (current.options.length === 0 ? key === '1' : Number(key) > Number(current.options[current.options.length - 1].key)));
+    if ((explicit || numbered) && !numericOption) {
+      finish();
+      const prompt = explicit?.[2] ?? numbered?.[2] ?? '';
+      current = { prompt: prompt && !/^certyiq$/i.test(prompt.trim()) ? [prompt.trim()] : [],
+        options: [], answers: [], explanation: [], section: 'prompt', warnings: [] };
+      continue;
+    }
+    if (!current) continue;
+    const answer = line.match(answerLine);
+    const explanation = line.match(explanationLine);
+    if (answer) {
+      if (current.answers.length) current.warnings.push('MULTIPLE_ANSWER_MARKERS');
+      current.answers.push(answer[1].trim()); current.section = 'answer';
+    } else if (explanation) {
+      current.explanation.push(explanation[1].trim()); current.section = 'explanation';
+    } else if (option && key && current.section !== 'answer' && current.section !== 'explanation') {
+      if (/^\d$/.test(key)) current.numericMarker ??= marker;
+      current.options.push({ key, lines: [option[3].trim()] }); current.section = 'option';
+    } else if (current.section === 'option') current.options[current.options.length - 1].lines.push(line);
+    else if (current.section === 'answer') current.answers.push(line);
+    else if (current.section === 'explanation') current.explanation.push(line);
+    else current.prompt.push(line);
+  }
+  finish();
+  return parsed;
 }
