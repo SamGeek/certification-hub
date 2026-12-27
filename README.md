@@ -90,6 +90,8 @@ The local import interface is available only in development and requires a verif
 
 The worker processes queued PDFs asynchronously in the API process. Poppler extracts selectable text per page; Tesseract English and French OCR is used only when a page has no meaningful selectable text. OCR is transcription only. Unrecognized layouts and OCR pages require review against the retained page transcript; manual corrections must faithfully reflect the source and must not generate or complete content. Uploads accept up to five PDFs per batch, at most 50 MiB each and 1,000 pages each. Publication requires every file to finish and the batch to be explicitly validated.
 
+Select an editable existing version to add PDFs, or leave the selection empty and edit the proposed UTC timestamp identifier before submitting. A new version is created when the upload starts. If the upload fails after creation, retry using the selected version rather than creating another. Duplicate identifiers must be changed or selected as existing versions.
+
 ## Running tests
 
 Backend and frontend scripts are documented in their respective package manifests. CI runs lint, tests and production builds.
@@ -183,6 +185,7 @@ standard origin, requested-with and CSRF headers. Providers are not seeded.
 Editors can also use `GET /api/admin/certifications/by-slug/:slug` to retrieve
 the status and submitted fields of a certification, including drafts, for
 recovery after an interrupted creation. The route returns 404 if it is absent.
+Published certifications can be edited from the administration catalogue; saving metadata does not change their publication status or replace their question banks.
 
 ## Identity API
 

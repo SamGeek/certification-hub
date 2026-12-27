@@ -10,7 +10,9 @@ function isSameOriginRequest(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
   const isRead = request.method === "GET" || request.method === "HEAD";
-  return (isRead && !origin || origin === new URL(request.url).origin)
+  const host = request.headers.get("host");
+  const expectedOrigin = `${new URL(request.url).protocol}//${host}`;
+  return (isRead && !origin || origin === expectedOrigin)
     && (!fetchSite || fetchSite === "same-origin");
 }
 
@@ -48,7 +50,7 @@ async function proxy(request: NextRequest, context: RouteContext): Promise<Respo
     || (forwardedHost !== null && !isLoopbackHost(forwardedHost))
     || !isSameOriginRequest(request)
   ) {
-    return Response.json({ message: "Local development administration is unavailable" }, { status: 404 });
+    return Response.json({ message: "Import local indisponible : utilisez l’adresse localhost du frontend en mode développement et configurez ADMIN_API_BASE_URL vers le backend local." }, { status: 404 });
   }
 
   const { segments } = await context.params;

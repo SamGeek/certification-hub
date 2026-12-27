@@ -3,11 +3,27 @@ import { test } from "node:test";
 import {
   AdminCertificationError, certificationCodePattern, clearPendingAttempt, clearPendingDraft, createCertification, createProvider,
   findCertificationBySlug, listProviders, matchesCertificationAttempt, publishCertification,
-  readPendingAttempt, readPendingDraft, savePendingAttempt, savePendingDraft,
+  readPendingAttempt, readPendingDraft, savePendingAttempt, savePendingDraft, updateCertification,
 } from "../lib/admin-certifications";
 
 const provider = { id: "provider-1", code: "example", name: "Example" };
 const id = "00000000-0000-4000-8000-000000000001";
+
+test("published metadata updates use the existing ID and do not change publication", async () => {
+  const input = {
+    code: "X1", slug: "x1", name: "Updated", description: null, level: null,
+    freeQuestionQuota: 2, availabilityMode: "FREE_ONLY",
+  };
+  await withApi(async (url, init) => {
+    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+    assert.equal(String(url), `http://localhost:3000/api/certifications/${id}`);
+    assert.equal(init?.method, "PATCH");
+    assert.equal(init?.credentials, "include");
+    assert.equal(new Headers(init?.headers).get("x-csrf-token"), "csrf");
+    assert.deepEqual(JSON.parse(String(init?.body)), input);
+    return Response.json({ id });
+  }, async () => updateCertification(id, input));
+});
 
 test("certification code pattern is valid in HTML Unicode sets mode", () => {
   const pattern = new RegExp(`^(?:${certificationCodePattern})$`, "v");

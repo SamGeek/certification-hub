@@ -8,9 +8,56 @@ import {
 import {
   ImportApiError,
   listImportCertifications,
+  proposeVersionLabel,
+  uploadToVersion,
   uploadImportFiles,
   validateImportFiles,
 } from "../lib/admin-imports";
+
+test("timestamp version labels sort by recency", () => {
+  assert.equal(proposeVersionLabel(new Date("2026-01-02T03:04:05.006Z")), "20260102T030405-006Z");
+  assert.ok(proposeVersionLabel(new Date("2026-01-02T03:04:06Z")) > proposeVersionLabel(new Date("2026-01-02T03:04:05Z")));
+});
+
+test("upload chooses an existing version or creates one once and retains it on upload failure", async () => {
+  await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "http://localhost:3000" }, async () => {
+    const calls: string[] = [];
+    const files = [new File(["%PDF-1"], "first.pdf", { type: "application/pdf" })];
+    let selected = "";
+    let fail = true;
+    await withFetch(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+      calls.push(url);
+      if (url.endsWith("/packages")) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { certificationId: "cert-1", versionLabel: "custom" });
+        return Response.json({ id: "new-version", versionLabel: "custom", status: "DRAFT" });
+      }
+      if (fail) { fail = false; return Response.json({ message: "Failed" }, { status: 500 }); }
+      return Response.json({ id: "group", status: "QUEUED", files: [] });
+    }, async () => {
+      await assert.rejects(uploadToVersion("cert-1", "", "custom", files, (version) => { selected = version.id; }));
+      assert.equal(selected, "new-version");
+      await uploadToVersion("cert-1", selected, "custom", files, () => assert.fail("must reuse version"));
+      await uploadToVersion("cert-1", "existing", "", files, () => assert.fail("must not create version"));
+      assert.deepEqual(calls, [
+        "/api/admin/imports/packages", "/api/admin/imports/packages/new-version/files",
+        "/api/admin/imports/packages/new-version/files", "/api/admin/imports/packages/existing/files",
+      ]);
+    });
+  });
+});
+
+test("duplicate version labels provide actionable validation", async () => {
+  await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "http://localhost:3000" }, async () => {
+    await withFetch(async (input) => String(input).endsWith("/api/auth/me")
+      ? Response.json({ csrfToken: "csrf" }) : Response.json({ message: "Conflict" }, { status: 409 }), async () => {
+      await assert.rejects(uploadToVersion("cert", "", "duplicate", [
+        new File(["%PDF-1"], "first.pdf", { type: "application/pdf" }),
+      ], () => assert.fail()), /identifiant de version existe déjà/);
+    });
+  });
+});
 
 test("PDF upload limits allow 50 MiB and reject larger files or too many files", () => {
   const file = (size: number) => ({ name: "source.pdf", type: "application/pdf", size }) as File;
@@ -119,6 +166,21 @@ test("same-origin import proxy forwards the session and CSRF token on localhost"
   });
 });
 
+test("Docker listener URL accepts browser loopback origin without accepting cross-origin requests", async () => {
+  await withEnvironment({ NODE_ENV: "development", ADMIN_API_BASE_URL: "http://backend:3000" }, async () => {
+    await withFetch(async () => Response.json({ ok: true }), async () => {
+      const request = new NextRequest("http://0.0.0.0:3001/api/admin/imports/packages", {
+        method: "POST",
+        headers: { host: "localhost:3001", "x-forwarded-host": "localhost:3001", origin: "http://localhost:3001", "sec-fetch-site": "same-origin" },
+      });
+      assert.equal((await adminProxyPost(request, { params: Promise.resolve({ segments: ["packages"] }) })).status, 200);
+      const crossOrigin = new NextRequest("http://0.0.0.0:3001/api/admin/imports/packages", {
+        method: "POST", headers: { host: "localhost:3001", origin: "http://attacker.example" },
+      });
+      assert.equal((await adminProxyPost(crossOrigin, { params: Promise.resolve({ segments: ["packages"] }) })).status, 404);
+    });
+  });
+});
 test("import proxy rejects production, non-loopback hosts and non-loopback API targets", async () => {
   await withEnvironment({
     NODE_ENV: "production",

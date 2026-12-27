@@ -151,4 +151,12 @@ describe('CertificationsService', () => {
       service.update('00000000-0000-4000-8000-000000000000', { name: 'Updated' }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('updates metadata without changing publication or related records', async () => {
+    prisma.certification.update.mockResolvedValue({ id: '1', name: 'Updated', completePriceMinor: null });
+    await service.update('1', { name: 'Updated' });
+    expect(prisma.certification.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: '1' }, data: { name: 'Updated' } }),
+    );
+  });
 });
