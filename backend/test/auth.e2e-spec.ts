@@ -198,8 +198,14 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf, 'http://localhost:3002').expect(403);
     await adminRequest('post', target.id, 'CONTENT_EDITOR', actorSession.cookies, actorSession.csrf).expect(201);
     const editor = await loginAs(targetEmail);
+    const persistedEditor = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', editor.cookies).expect(200);
+    expect(persistedEditor.body.roles).toContain('CONTENT_EDITOR');
+    expect(persistedEditor.body.roles).not.toContain('ADMIN');
     await adminRequest('post', target.id, 'ADMIN', editor.cookies, editor.csrf).expect(403);
     await adminRequest('post', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf).expect(201);
+    const promotedSession = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', editor.cookies).expect(200);
+    expect(promotedSession.body.roles).toEqual(expect.arrayContaining(['ADMIN', 'CONTENT_EDITOR']));
+    await adminRequest('post', target.id, 'CONTENT_EDITOR', editor.cookies, editor.csrf).expect(201);
     const revocations = await Promise.all([
       adminRequest('delete', target.id, 'ADMIN', actorSession.cookies, actorSession.csrf),
       adminRequest('delete', actor.id, 'ADMIN', actorSession.cookies, actorSession.csrf),

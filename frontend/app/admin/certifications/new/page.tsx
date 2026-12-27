@@ -8,8 +8,8 @@ export default function NewCertificationPage() {
         <p className="eyebrow">Administration · Catalogue</p>
         <h1>Nouvelle certification</h1>
         <div className="notice notice-error" role="status">
-          <h2>Formulaire non opérationnel (403)</h2>
-          <p>Le serveur refuse les mutations d’administration jusqu’à l’implémentation de l’identité et du contrôle des rôles. Ce formulaire est désactivé et ne peut pas être envoyé.</p>
+          <h2>Formulaire non disponible</h2>
+          <p>Ce formulaire n’est pas encore opérationnel et ne peut pas être envoyé.</p>
           <p>L’API ne fournit pas de lecture des providers. Aucun provider fictif n’est proposé.</p>
         </div>
         <form className="disabled-form" aria-label="Formulaire désactivé de certification">

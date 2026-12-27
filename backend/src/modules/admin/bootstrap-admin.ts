@@ -27,7 +27,7 @@ export async function bootstrapFirstAdmin(tx: Prisma.TransactionClient, email: s
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${targetIdentity.id}::uuid FOR UPDATE`;
 
   const target = await tx.user.findUnique({ where: { id: targetIdentity.id } });
-  if (!target || target.status !== 'ACTIVE' || !target.emailVerifiedAt || !target.passwordHash) {
+  if (!target || target.email !== email || target.status !== 'ACTIVE' || !target.emailVerifiedAt || !target.passwordHash) {
     throw new BadRequestException('The target account must be active, email-verified, and have a password.');
   }
   if (await tx.userRole.count({ where: { role: { code: 'ADMIN' } } }) > 0) {

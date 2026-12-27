@@ -15,12 +15,13 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` to the NestJS API base URL (normally `http://localhost:3000`). For local PDF imports, `ADMIN_API_BASE_URL` defaults to `http://127.0.0.1:3000`; Docker Compose sets it to the fixed internal service address `http://backend:3000`. No development token or client-supplied role is used.
+Set `NEXT_PUBLIC_API_BASE_URL` to the browser-reachable NestJS API base URL (normally `http://localhost:3000`). `API_SERVER_BASE_URL` is used for server-rendered catalogue requests and falls back to the public URL when unset. Docker Compose sets it to `http://backend:3000`, while host development can use `http://localhost:3000`. For local PDF imports, `ADMIN_API_BASE_URL` defaults to `http://127.0.0.1:3000`; Docker Compose sets it to the fixed internal service address `http://backend:3000`. No development token or client-supplied role is used.
 
 ## Routes and API integration
 
 - `/register` — public account registration; a verified email is required before sign-in.
-- `/login` — account sign-in and session status/logout.
+- `/login` — account sign-in.
+- `/resend-verification` — request another verification email with a generic response.
 - `/verify-email?token=…` — email verification from the account email.
 - `/forgot-password` — request a password-reset email.
 - `/reset-password?token=…` — set a new password from the reset email.

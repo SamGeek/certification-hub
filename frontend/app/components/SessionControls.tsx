@@ -1,62 +1,55 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authRequest, AuthApiError } from "../../lib/auth-api";
+import { monitorNavigationSession, NavigationSession, notifySessionChange } from "../../lib/session-navigation";
 
-type Session = { email: string; csrfToken: string };
+export function SessionNavigation({ session, message, logout }: {
+  session: NavigationSession | null | undefined;
+  message: string;
+  logout: () => void;
+}) {
+  if (session === undefined) return null;
+  if (session === null) return <Link href="/login">Connexion</Link>;
+  return (
+    <>
+      {session.permissions.includes("content:edit") && <Link href="/admin/certifications">Administration</Link>}
+      <span className="session-controls">
+        <span>{session.email}</span>
+        <button type="button" onClick={logout}>Déconnexion</button>
+        {message && <span role="alert">{message}</span>}
+      </span>
+    </>
+  );
+}
 
 export function SessionControls() {
-  const [session, setSession] = useState<Session | null>(null);
+  const pathname = usePathname();
+  const [session, setSession] = useState<NavigationSession | null | undefined>(undefined);
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-    if (!baseUrl) return;
-    let active = true;
-    const loadSession = async () => {
-      try {
-        const response = await fetch(new URL("/api/auth/me", baseUrl), {
-          credentials: "include",
-          cache: "no-store",
-        });
-        const identity = response.ok ? await response.json() as Session : null;
-        if (active) {
-          setSession(identity && typeof identity.email === "string" && typeof identity.csrfToken === "string"
-            ? identity
-            : null);
-        }
-      } catch {
-        if (active) setSession(null);
-      }
-    };
-    const handleAuthChange = () => { void loadSession(); };
-    void loadSession();
-    window.addEventListener("certification-hub:auth-changed", handleAuthChange);
-    return () => {
-      active = false;
-      window.removeEventListener("certification-hub:auth-changed", handleAuthChange);
-    };
-  }, []);
+  useEffect(() => monitorNavigationSession(setSession), [pathname]);
 
   async function logout() {
     if (!session) return;
     setMessage("");
+    if (!session.csrfToken) {
+      setMessage("La déconnexion est indisponible. Actualisez la page et réessayez.");
+      return;
+    }
     try {
       await authRequest("/api/auth/logout", {}, session.csrfToken);
       setSession(null);
+      notifySessionChange();
     } catch (cause) {
+      if (cause instanceof AuthApiError && cause.status === 401) notifySessionChange();
       setMessage(cause instanceof AuthApiError
         ? cause.message
         : "La déconnexion a échoué. Réessayez.");
     }
   }
 
-  if (!session) return null;
-  return (
-    <span className="session-controls">
-      <span>{session.email}</span>
-      <button type="button" onClick={logout}>Déconnexion</button>
-      {message && <span role="alert">{message}</span>}
-    </span>
-  );
+  return <SessionNavigation session={session} message={message} logout={logout} />;
 }

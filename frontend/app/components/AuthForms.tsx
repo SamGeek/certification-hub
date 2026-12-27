@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authRequest, AuthApiError } from "../../lib/auth-api";
+import { notifySessionChange } from "../../lib/session-navigation";
 
 type AuthFormProps = { token?: string };
 
@@ -214,7 +215,7 @@ export function LoginForm() {
     setLoading(true);
     try {
       await authRequest("/api/auth/login", { email, password });
-      window.dispatchEvent(new Event("certification-hub:auth-changed"));
+      notifySessionChange();
       router.push("/");
     } catch (cause) {
       setError(cause instanceof AuthApiError ? cause.message : "La connexion a échoué.");
