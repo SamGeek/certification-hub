@@ -148,7 +148,7 @@ describe('parseDocumentQuestions', () => {
         'D. agentStop',
         'Answer: C',
         'Explanation: The hook receives failure context.',
-      ].join('\\n') },
+      ].join('\n') },
       { pageNumber: 5, text: [
         'The supplied explanation continues on this page.',
         'Question: 8 CertyIQ',
@@ -156,7 +156,7 @@ describe('parseDocumentQuestions', () => {
         'A. Start with --allow-all',
         'B. Switch to plan mode',
         'Answer: B',
-      ].join('\\n') },
+      ].join('\n') },
     ]);
 
     expect(questions).toHaveLength(2);
@@ -164,7 +164,7 @@ describe('parseDocumentQuestions', () => {
       questionText: 'Which hook runs after a failed execution?',
       sourcePageStart: 4,
       sourcePageEnd: 5,
-      explanationText: 'The hook receives failure context.\\nThe supplied explanation continues on this page.',
+      explanationText: 'The hook receives failure context.\nThe supplied explanation continues on this page.',
     });
     expect(questions[0].answerOptions.find((option) => option.optionKey === 'C')?.isCorrect).toBe(true);
     expect(questions[1]).toMatchObject({
@@ -190,7 +190,7 @@ describe('parseDocumentQuestions', () => {
         'A. Read-only planning',
         'B. Automatic execution',
         'Answer: A',
-      ].join('\\n'),
+      ].join('\n'),
     }]);
     expect(first.questionText).toBe('Which hook handles failures?');
     expect(first.explanationText).toBe('Failure hook.');
