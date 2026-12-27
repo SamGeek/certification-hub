@@ -315,6 +315,14 @@ model Certification {
   @@map("certifications")
 }
 
+model CatalogueSettings {
+  id                    Int    @id @default(1)
+  defaultPriceMinor     BigInt? @map("default_price_minor")
+  defaultCurrency       String? @map("default_currency") @db.Char(3)
+
+  @@map("catalogue_settings")
+}
+
 model CertificationDomain {
   id                 String         @id @default(uuid()) @db.Uuid
   certificationId    String         @map("certification_id") @db.Uuid

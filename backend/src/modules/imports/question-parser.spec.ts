@@ -344,4 +344,66 @@ describe('parseDocumentQuestions', () => {
     expect(conflictingAnswers.warnings).toContain('MULTIPLE_ANSWER_MARKERS');
     expect(conflictingAnswers.answerOptions.every((option) => !option.isCorrect)).toBe(true);
   });
+
+  it('excludes promotional question-like blocks and cover metadata from extraction', () => {
+    const questions = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Microsoft',
+        '(GH-600)',
+        'Developing in Agentic AI Systems',
+        'Total: 160 Questions',
+        'Link: https://certyiq.com/papers/microsoft/gh-600',
+        'Question 1: About CertyIQ',
+        'Premium exam material',
+        'About CertyIQ',
+        'Our team has helped thousands of learners.',
+        'Placement statistics and customer testimonials.',
+        'Technical support: support@certyiq.com',
+        'Visit https://certyiq.com for more information.',
+        '1. Which certification is this?',
+        'A. Microsoft',
+        'B. Other',
+        'Answer: A',
+      ].join('\n'),
+    }]);
+
+    expect(questions).toEqual([]);
+  });
+
+  it('removes dump-site references and repeated promotional headers and footers without losing valid questions', () => {
+    const questions = parseDocumentQuestions([
+      {
+        pageNumber: 1,
+        text: [
+          'Premium exam material · Certy IQ',
+          'Question 1: Which value is supplied?',
+          'A. First value',
+          'B. Second value',
+          'Answer: B',
+          'https://certyiq.com/papers/example',
+          'Page 1 of 2',
+        ].join('\n'),
+      },
+      {
+        pageNumber: 2,
+        text: [
+          'Premium exam material · Certy IQ',
+          'Question 2: Which option is supplied?',
+          'A. Alpha',
+          'B. Beta',
+          'Answer: A',
+          'Contact support@certyiq.com',
+          'Page 2 of 2',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(questions).toHaveLength(2);
+    expect(questions.map((question) => question.questionText)).toEqual([
+      'Which value is supplied?',
+      'Which option is supplied?',
+    ]);
+    expect(JSON.stringify(questions)).not.toMatch(/certyiq|premium exam|https?:\/\//i);
+  });
 });

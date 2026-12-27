@@ -90,6 +90,18 @@ function normalizedLine(line: string): string {
   return line.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function isEditorialLine(line: string): boolean {
+  return /certyiq\.com|\bhttps?:\/\/|www\./i.test(line)
+    || /^\s*(?:total\s*:\s*\d+\s+questions?|link\s*:\s*\S+|\(?[A-Z]{1,8}-\d{1,5}\)?|microsoft|developing in agentic ai systems)\s*$/i.test(line)
+    || /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i.test(line);
+}
+
+function isEditorialQuestion(lines: Array<{ text: string }>): boolean {
+  return lines.some(({ text }) =>
+    /premium exam material|about certyiq|placement statistics|customer testimonials|technical support|contact (?:us|the team)|call to action|brain dumps?|exam dumps?/i.test(text),
+  );
+}
+
 function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {
   if (/^\s*(?:page|p\.?)\s*\d+(?:\s*(?:of|sur|\/)\s*\d+)?\s*$/i.test(line)) return true;
   return isEdge && /^\s*\d{1,4}\s*$/.test(line) && Number(line.trim()) === pageNumber;
@@ -125,7 +137,8 @@ function documentLines(pages: SourcePage[]): Array<{ text: string; page: number 
     for (let index = 0; index < pageLines.length; index += 1) {
       const text = pageLines[index];
       if (repeatedEdgeLines.has(normalizedLine(text))
-        || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))) continue;
+        || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))
+        || isEditorialLine(text)) continue;
       lines.push({ text, page: page.pageNumber });
     }
     lines.push({ text: '', page: page.pageNumber });
@@ -164,6 +177,8 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
     && lines.slice(0, starts[0]).some((line) => line.text.trim());
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i], end = starts[i + 1] ?? lines.length;
+    const questionLines = lines.slice(start, end);
+    if (isEditorialQuestion(questionLines)) continue;
     const header = lines[start].text.match(explicitQuestionStart) ?? lines[start].text.match(numberedQuestionStart);
     const headerText = header?.[2]?.trim();
     const body = [...(headerText && !/^certyiq$/i.test(headerText) ? [headerText] : []), ...lines.slice(start + 1, end).map((line) => line.text)];
