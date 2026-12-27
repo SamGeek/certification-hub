@@ -106,6 +106,14 @@ Do not use a shared generic question table for imported and future AI-generated 
 8. Preserve source page references, exact wording and extraction warnings.
 9. Record parser/OCR version and confidence; do not call a generative model to infer, complete, rewrite or author content.
 
+### Current deterministic parser support and limits
+- Text is extracted one PDF page at a time; the resulting pages are ordered and parsed as one document so a question can continue across a page boundary. Scanned pages use Tesseract English and French transcription (`eng+fra`).
+- Recognized question headers include `Question 7`, `Question: 7`, `Question No. 7`, `Q7`, `Q. 7`, and numbered headings such as `7.` or `7)`. Number-only headings are accepted conservatively: the first numbered heading starts a question, and later ones require a preceding answer/explanation marker or lettered choices. Numeric choice labels are retained and flagged for review.
+- Choice labels in lettered or numeric forms, supplied answer markers in English or French, and labeled explanations are retained with multiline text. Only unambiguous answer keys matching extracted choice labels are marked correct.
+- Repeated short lines at page edges and recognizable page counters are excluded from parsed question text; original extracted page text remains available in the import review. Introductory text, OCR transcription, numeric labels, uncertain boundaries, missing/ambiguous answer keys, and unsupported interactive layouts require human review.
+- Hotspot, drag-and-drop, matching, and ordering layouts are not converted into invented choices or answers. Their recognized source wording remains attached to the candidate question and is explicitly flagged. If a format cannot be segmented reliably, review the stored source pages; parser output is not a substitute for the PDF.
+- These rules cover common text-based exam dumps, not arbitrary PDF layouts. Multi-column reading order, tables/figures, unrecognized answer conventions, ambiguous number-only boundaries, and OCR transcription mistakes remain known limits. The parser never generates or rewrites question, choice, answer, or explanation content.
+
 ### Review and publication
 - Store extracted records as drafts linked to the import batch.
 - Admin reviews a bulk preview with source page and warnings.
