@@ -11,10 +11,10 @@ export type SourcePage = { pageNumber: number; text: string };
 
 const explicitQuestionStart = /^\s*(?:question|q)\s*[:.#-]?\s*#?\s*(\d{1,4})\b(?:\s*[).:\-–—]\s*|\s+|$)(.*)$/i;
 const numberedQuestionStart = /^\s*(\d{1,4})\s*[).:\-–—](?:\s+|$)(.*)$/;
-const optionLine = /^\s*(?:(?:option|choice)\s+)?(?:\(([A-F1-9])\)|([A-F1-9])\s*[).:\-])(?:\s+|(?<=\)))(\S.*)$/i;
+const optionLine = /^\s*(?:(?:option|choice)\s+)?(?:\(([A-Z1-9])\)|([A-Z1-9])\s*[).:\-])(?:\s+|(?<=\)))(\S.*)$/i;
 const answerLine = /^\s*(?:(?:correct|suggested)\s+)?(?:answers?|answer\s+key|réponses?|reponses?)(?:\s+correct(?:e|es)?)?\s*(?:[:\-–—]\s*|\b(?:is|est)\s+)(.*)$/i;
 const explanationLine = /^\s*(?:explanations?|rationale|explications?|justification|solution)\s*[:\-–—]\s*(.*)$/i;
-const answerKeys = /^\s*\(?[A-F1-9]\)?(?:\s*(?:[,;/&+]|and\b|et\b)\s*\(?[A-F1-9]\)?)*\s*\.?\s*$/i;
+const answerKeys = /^\s*\(?[A-Z1-9]\)?(?:\s*(?:[,;/&+]|and\b|et\b)\s*\(?[A-Z1-9]\)?)*\s*\.?\s*$/i;
 
 function parseQuestionBody(lines: string[], sourcePageStart?: number, sourcePageEnd?: number): ParsedQuestion | null {
   const prompt: string[] = [];
@@ -58,9 +58,10 @@ function parseQuestionBody(lines: string[], sourcePageStart?: number, sourcePage
   const duplicateKeys = new Set(keys).size !== keys.length;
   const answerText = answers.join(' ').trim();
   const supplied = answerText && answerKeys.test(answerText)
-    ? answerText.match(/\b[A-F1-9]\b/gi)?.map((item) => item.toUpperCase()) ?? []
+    ? answerText.match(/\b[A-Z1-9]\b/gi)?.map((item) => item.toUpperCase()) ?? []
     : [];
   if (!options.length) warnings.push('NO_CHOICE_OPTIONS');
+  if (/\\b(?:HOTSPOT|DRAG\\s+DROP|MATCHING|ORDERING)\\b/i.test(questionText)) warnings.push('UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT');
   if (!answerText) warnings.push('NO_SUPPLIED_ANSWER');
   else if (!supplied.length) warnings.push('AMBIGUOUS_SUPPLIED_ANSWER');
   if (duplicateKeys) warnings.push('DUPLICATE_OPTION_LABEL');
@@ -130,7 +131,7 @@ export function parsePageQuestions(pageText: string): ParsedQuestion[] {
     const duplicateKeys = new Set(keys).size !== keys.length;
     const answerText = item.answers.join(' ').trim();
     const supplied = answerText && answerKeys.test(answerText)
-      ? answerText.match(/\b[A-F1-9]\b/gi)?.map((key) => key.toUpperCase()) ?? [] : [];
+      ? answerText.match(/\b[A-Z1-9]\b/gi)?.map((key) => key.toUpperCase()) ?? [] : [];
     const warnings = [...item.warnings];
     if (!item.options.length) warnings.push('NO_CHOICE_OPTIONS');
     if (!answerText) warnings.push('NO_SUPPLIED_ANSWER');
