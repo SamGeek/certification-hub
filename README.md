@@ -26,10 +26,10 @@ Requirements: Docker Desktop with Docker Compose. Node.js, Poppler and Tesseract
 3. Start the stack:
 
    ```bash
-   docker compose up --build
+   LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose up --build
    ```
 
-   Compose starts PostgreSQL, the Node 22 backend with Poppler and Tesseract English/French, and the Next.js frontend. The backend applies committed Prisma migrations and generates Prisma Client on startup. Source code is bind-mounted for hot reload.
+   Compose starts PostgreSQL, the Node 22 backend with Poppler and Tesseract English/French, and the Next.js frontend. Host UID/GID values ensure private local email files in the backend bind mount are owned by the host user. The backend applies committed Prisma migrations and generates Prisma Client on startup. Source code is bind-mounted for hot reload.
 
 4. Open:
 
@@ -50,6 +50,39 @@ docker compose down
 ```
 
 To stop containers without deleting data, use `docker compose down`. To rebuild after Dockerfile or dependency changes, use `docker compose up --build`.
+
+### Local email verification
+
+In Docker Compose, development emails are written as private `0600` files in
+`/workspace/backend/.local-auth-mail` inside the backend container. This is
+within the `./backend:/workspace/backend` bind mount, so the same files appear
+on the host in `backend/.local-auth-mail/`. After registering or requesting a
+verification email, view the newest message with:
+
+```bash
+latest_mail=$(ls -t backend/.local-auth-mail/*.txt | head -n 1)
+cat "$latest_mail"
+```
+
+Or from inside the container:
+
+```bash
+docker compose exec backend sh -c 'latest_mail=$(ls -t /workspace/backend/.local-auth-mail/*.txt | head -n 1); cat "$latest_mail"'
+```
+
+To verify the flow manually, open `http://localhost:3001/register`, register
+with an unused address, inspect the newest message and open its verification
+link. The account should then be able to log in. On `/login`, enter the same
+address under “Renvoyer l’email de vérification” to request another link. The
+same generic confirmation is shown for eligible and unknown addresses.
+
+To validate SMTP instead of local files, run outside the development Compose
+configuration with `NODE_ENV` other than `development`, set `AUTH_PUBLIC_URL`,
+`SMTP_URL` and `SMTP_FROM`, then register or request a reset email and confirm
+delivery at the configured mailbox. Use `smtp://` with STARTTLS or `smtps://`,
+URL-encode credentials, and keep the SMTP URL and sender in environment
+secrets. The backend requires TLS and verifies server certificates; external
+SMTP delivery is not covered by automated tests.
 
 ### Local PDF import behavior
 
@@ -108,15 +141,18 @@ remain public.
 Set `AUTH_PUBLIC_URL` to the frontend's public HTTPS base URL and configure
 `SMTP_URL` and `SMTP_FROM`. SMTP requires TLS (STARTTLS or SMTPS) with normal
 certificate verification. Credentials belong in environment secrets, not
-source control. In development only, `AUTH_MAIL_DIR` writes private local mail
-files instead of using SMTP; these contain live tokens and must not be shared
-or committed. Delete them after use. The links target `/verify-email` and
-`/reset-password` on the frontend. The frontend sets a restrictive referrer
+source control. In development only, `AUTH_MAIL_DIR` is required and writes
+private local mail files instead of using SMTP; these contain live tokens and
+must not be shared or committed. In Docker Compose the exact path is
+`/workspace/backend/.local-auth-mail` in the container and
+`backend/.local-auth-mail/` on the host. Delete them after use. The links target
+`/verify-email` and `/reset-password` on the frontend. The frontend sets a restrictive referrer
 policy to protect tokens in these links.
 
 Delivery is asynchronous and best-effort, not a durable queue. Failures are
-logged without addresses, links or error details; monitor these warnings and
-configure a reliable SMTP service. Messages can be lost on process shutdown,
+logged with a sanitized category, message and stack; tokens, addresses and
+SMTP credentials/URLs are redacted. Monitor these diagnostics and configure a
+reliable SMTP service. Messages can be lost on process shutdown,
 are not automatically retried, and mail configuration errors surface only on
 delivery attempts. Verify SMTP TLS and delivery in the target environment;
 the tests do not exercise an external SMTP server. Generic responses do not

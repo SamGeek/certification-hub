@@ -10,6 +10,11 @@ function ErrorMessage({ children }: { children: string }) {
   return <p className="auth-feedback auth-feedback-error" role="alert">{children}</p>;
 }
 
+export async function requestVerificationEmail(email: string): Promise<string> {
+  await authRequest("/api/auth/resend-verification", { email });
+  return "Si un compte peut recevoir un email de vérification, un message sera envoyé.";
+}
+
 export function VerifyEmailForm({ token }: AuthFormProps) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -175,8 +180,7 @@ export function ResendVerificationForm() {
     setMessage("");
     setLoading(true);
     try {
-      const result = await authRequest("/api/auth/resend-verification", { email });
-      setMessage(result.message ?? "Si un compte est éligible, un email sera envoyé.");
+      setMessage(await requestVerificationEmail(email));
     } catch (cause) {
       setError(cause instanceof AuthApiError ? cause.message : "La demande a échoué.");
     } finally {
@@ -185,11 +189,12 @@ export function ResendVerificationForm() {
   }
 
   return (
-    <form className="auth-form" onSubmit={submit}>
+    <form className="auth-form" onSubmit={submit} aria-busy={loading}>
       <label>Adresse email
         <input type="email" autoComplete="email" maxLength={320} required value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
-      <button type="submit" disabled={loading}>{loading ? "Envoi…" : "Renvoyer le lien de vérification"}</button>
+      <button type="submit" disabled={loading}>{loading ? "Envoi…" : "Renvoyer l’email de vérification"}</button>
+      {loading && <p className="auth-feedback" role="status">Envoi de la demande…</p>}
       {error && <ErrorMessage>{error}</ErrorMessage>}
       {message && <p className="auth-feedback" role="status">{message}</p>}
     </form>
