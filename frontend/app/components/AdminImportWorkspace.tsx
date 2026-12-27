@@ -72,6 +72,7 @@ export function AdminImportWorkspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const uploading = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refreshGroups = useCallback(async () => {
     setGroups(await listImportGroups());
@@ -167,8 +168,7 @@ export function AdminImportWorkspace() {
         setSelectedPackageId(version.id);
       });
       setSelectedFiles([]);
-      const input = event.currentTarget.querySelector<HTMLInputElement>('input[type="file"]');
-      if (input) input.value = "";
+      if (fileInputRef.current) fileInputRef.current.value = "";
       await refreshGroups();
       await openGroup(created.id);
       setNotice(`${created.files.length} fichier(s) ajouté(s); le traitement asynchrone a démarré.`);
@@ -355,6 +355,7 @@ export function AdminImportWorkspace() {
           <label>
             Fichiers PDF (1 à 5; 50 Mio et 1 000 pages maximum par fichier)
             <input
+              ref={fileInputRef}
               type="file"
               accept="application/pdf,.pdf"
               multiple
