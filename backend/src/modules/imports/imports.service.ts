@@ -998,6 +998,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   private warningMessage(code: string): string {
     const messages: Record<string, string> = {
       NO_CHOICE_OPTIONS: 'No answer choices were identified in the source text.',
+      UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT: 'This interactive question layout is preserved as source text but is not yet supported by the current answer model; review it manually.',
       NO_SUPPLIED_ANSWER: 'No supplied answer key was identified in the source text.',
       ANSWER_KEY_NOT_IN_OPTIONS: 'The supplied answer key does not match an identified choice.',
       AMBIGUOUS_SUPPLIED_ANSWER: 'The supplied answer could not be matched unambiguously to choice labels.',
