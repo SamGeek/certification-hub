@@ -87,6 +87,17 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = to_regclass('public.dump_questions')
+      AND attname = 'import_batch_id'
+      AND NOT attisdropped
+      AND NOT attnotnull
+  ) THEN
+    RAISE EXCEPTION 'dump_questions.import_batch_id must remain nullable for manual questions';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
     FROM pg_index AS i
     JOIN pg_class AS index_name ON index_name.oid = i.indexrelid
     WHERE index_name.relname = 'dump_questions_import_batch_id_review_idempotency_key_key'

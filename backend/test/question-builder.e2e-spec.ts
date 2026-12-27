@@ -107,19 +107,29 @@ describe('Question Builder routes (e2e)', () => {
       .expect(201);
   });
 
-  it('OCRs image bytes in memory, clears the buffer, and creates no files or logs', async () => {
+  it('returns structured OCR output without creating side files or logging the capture', async () => {
+    const previousTmpDir = process.env.TMPDIR;
+    process.env.TMPDIR = scratch;
     const before = await readdir(scratch);
-    const output = await request(app.getHttpServer()).post('/api/admin/question-builder/extract-image')
-      .set('Cookie', 'ch_session=editor')
-      .set('Origin', 'http://localhost:3001')
-      .set('X-Requested-With', 'certification-hub')
-      .set('X-CSRF-Token', csrf)
-      .attach('image', Buffer.from('fake image data'), { filename: 'capture.png', contentType: 'image/png' })
-      .expect(201);
-    expect(output.body).toMatchObject({ questionText: 'extracted source', uncertain: true });
-    expect(ocr).toHaveBeenCalled();
-    expect(builder.extractText).toHaveBeenCalledWith('OCR source');
-    expect(await readdir(scratch)).toEqual(before);
+    const logs = [jest.spyOn(console, 'log').mockImplementation(), jest.spyOn(console, 'warn').mockImplementation(), jest.spyOn(console, 'error').mockImplementation()];
+    try {
+      const output = await request(app.getHttpServer()).post('/api/admin/question-builder/extract-image')
+        .set('Cookie', 'ch_session=editor')
+        .set('Origin', 'http://localhost:3001')
+        .set('X-Requested-With', 'certification-hub')
+        .set('X-CSRF-Token', csrf)
+        .attach('image', Buffer.from('fake image data'), { filename: 'capture.png', contentType: 'image/png' })
+        .expect(201);
+      expect(output.body).toMatchObject({ questionText: 'extracted source', uncertain: true });
+      expect(ocr).toHaveBeenCalled();
+      expect(builder.extractText).toHaveBeenCalledWith('OCR source');
+      expect(await readdir(scratch)).toEqual(before);
+      expect(logs.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+    } finally {
+      logs.forEach((spy) => spy.mockRestore());
+      if (previousTmpDir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmpDir;
+    }
   });
 
   it('rejects oversized image uploads before extraction', async () => {

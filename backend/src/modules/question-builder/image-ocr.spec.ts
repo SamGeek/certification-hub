@@ -67,4 +67,17 @@ describe('recognizeQuestionImage', () => {
       .rejects.toThrow('OCR output exceeds the supported limit');
     expect((process.getChild() as EventEmitter & { kill: jest.Mock }).kill).toHaveBeenCalled();
   });
+
+  it('terminates OCR that exceeds its processing time limit', async () => {
+    jest.useFakeTimers();
+    try {
+      const process = fakeSpawn(() => undefined);
+      const result = recognizeQuestionImage(Buffer.from('image'), process.spawnProcess as never);
+      jest.advanceTimersByTime(30_000);
+      await expect(result).rejects.toThrow('OCR exceeded its processing time limit');
+      expect((process.getChild() as EventEmitter & { kill: jest.Mock }).kill).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
