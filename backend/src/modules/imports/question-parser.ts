@@ -91,22 +91,19 @@ function normalizedLine(line: string): string {
 }
 
 function isEditorialLine(line: string): boolean {
-  const isQuestionMarker = explicitQuestionStart.test(line) || numberedQuestionStart.test(line);
-  if (!isQuestionMarker && /\bcerty\s*iq\b/i.test(line)
-    && !/premium exam material|about certyiq|placement statistics|customer testimonials|technical support/i.test(line)) {
-    return true;
-  }
-  return /certyiq\.com|\bhttps?:\/\/|www\./i.test(line)
-    || /^\s*(?:total\s*:\s*\d+\s+questions?|link\s*:\s*\S+|\(?[A-Z]{1,8}-\d{1,5}\)?|microsoft|developing in agentic ai systems)\s*$/i.test(line)
-    || /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i.test(line);
+  return /^\s*(?:(?:link|contact)\s*:\s*)?(?:https?:\/\/|www\.)\S*certyiq\.com\S*\s*$/i.test(line)
+    || /^\s*contact\s+[\w.+-]+@certyiq\.com\s*$/i.test(line)
+    || /^\s*certy\s*iq\s*$/i.test(line);
 }
 
 function isEditorialQuestion(lines: Array<{ text: string }>): boolean {
-  return lines.some(({ text }) => {
-    const header = text.match(explicitQuestionStart) ?? text.match(numberedQuestionStart);
-    const remainder = header?.[2]?.replace(/\bcerty\s*iq\b/ig, '').trim() ?? text;
-    return /certy\s*iq|premium exam material|about certyiq|placement statistics|customer testimonials|technical support|contact (?:us|the team)|call to action|brain dumps?|exam dumps?/i.test(remainder);
+  if (lines.some(({ text }) => optionLine.test(text))) return false;
+  const text = lines.map(({ text }, index) => {
+    if (index !== 0) return text.trim();
+    return (text.match(explicitQuestionStart) ?? text.match(numberedQuestionStart))?.[2]?.trim() ?? text.trim();
   });
+  return text.some((line) => /^about\s+certy\s*iq\s*$/i.test(line))
+    && text.some((line) => /^premium exam material\b/i.test(line));
 }
 
 function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {
@@ -137,15 +134,28 @@ function documentLines(pages: SourcePage[]): Array<{ text: string; page: number 
   }
 
   const lines: Array<{ text: string; page: number }> = [];
+  let inQuestion = false;
+  let afterAnswer = false;
   for (const page of orderedPages) {
     const pageLines = page.text.split(/\r?\n/);
     const nonEmptyIndexes = pageLines.flatMap((line, index) => line.trim() ? [index] : []);
     const edgeIndexes = new Set([...nonEmptyIndexes.slice(0, 2), ...nonEmptyIndexes.slice(-2)]);
     for (let index = 0; index < pageLines.length; index += 1) {
       const text = pageLines[index];
-      if (repeatedEdgeLines.has(normalizedLine(text))
+      const questionContent = explicitQuestionStart.test(text) || numberedQuestionStart.test(text)
+        || optionLine.test(text) || answerLine.test(text) || explanationLine.test(text);
+      if (explicitQuestionStart.test(text)
+        || (numberedQuestionStart.test(text) && (!inQuestion || afterAnswer))) {
+        inQuestion = true;
+        afterAnswer = false;
+      } else if (answerLine.test(text)) {
+        afterAnswer = true;
+      } else if (explanationLine.test(text)) {
+        afterAnswer = false;
+      }
+      if ((!questionContent && edgeIndexes.has(index) && repeatedEdgeLines.has(normalizedLine(text)))
         || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))
-        || isEditorialLine(text)) continue;
+        || (edgeIndexes.has(index) && (!inQuestion || afterAnswer) && isEditorialLine(text))) continue;
       lines.push({ text, page: page.pageNumber });
     }
     lines.push({ text: '', page: page.pageNumber });
@@ -159,6 +169,7 @@ function isNumberedQuestionBoundary(
   candidateIndex: number,
 ): boolean {
   const previousLines = lines.slice(previousStart, candidateIndex).map(({ text }) => text);
+  if (isEditorialQuestion(lines.slice(previousStart, candidateIndex))) return true;
   if (previousLines.some((line) => answerLine.test(line) || explanationLine.test(line))) return true;
   return previousLines.some((line) => {
     const option = line.match(optionLine);

@@ -368,7 +368,72 @@ describe('parseDocumentQuestions', () => {
       ].join('\n'),
     }]);
 
-    expect(questions).toEqual([]);
+    expect(questions).toHaveLength(1);
+    expect(questions[0].questionText).toBe('Which certification is this?');
+    expect(questions[0].answerOptions[0].optionText).toBe('Microsoft');
+  });
+
+  it('preserves legitimate URLs, email addresses, product names and commercial terms throughout questions', () => {
+    const questions = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question 1: Which URL should technical support use for the premium exam material?',
+        'Visit https://learn.example.test/docs or email team@example.test.',
+        'A. https://service.example.test/login',
+        'B. support@example.test',
+        'Answer: A',
+        'Explanation: The URL https://service.example.test/login is the supplied answer.',
+        'Question 2: How does Microsoft handle customer testimonials and placement statistics?',
+        'A. Microsoft',
+        'B. Contact the team',
+        'Answer: B',
+        'Explanation: Technical support provides the answer.',
+        'Question 3: Which product uses the phrase exam dumps?',
+        'A. Premium exam material',
+        'B. Other product',
+        'Answer: A',
+      ].join('\n'),
+    }]);
+
+    expect(questions.map((question) => question.questionText)).toEqual([
+      'Which URL should technical support use for the premium exam material?\nVisit https://learn.example.test/docs or email team@example.test.',
+      'How does Microsoft handle customer testimonials and placement statistics?',
+      'Which product uses the phrase exam dumps?',
+    ]);
+    expect(questions[0].answerOptions.map((option) => option.optionText)).toEqual([
+      'https://service.example.test/login', 'support@example.test',
+    ]);
+    expect(questions[0].explanationText).toBe('The URL https://service.example.test/login is the supplied answer.');
+    expect(questions[1].answerOptions.map((option) => option.optionText)).toEqual(['Microsoft', 'Contact the team']);
+    expect(questions[2].answerOptions[0].optionText).toBe('Premium exam material');
+  });
+
+  it('does not drop repeated question headings or repeated answer choices at page edges', () => {
+    const questions = parseDocumentQuestions([
+      { pageNumber: 1, text: 'Question 1: What is Microsoft?\nA. Product\nB. Other\nAnswer: A' },
+      { pageNumber: 2, text: 'Question 2: What is Microsoft?\nA. Product\nB. Other\nAnswer: A' },
+    ]);
+    expect(questions.map((question) => question.questionText)).toEqual(['What is Microsoft?', 'What is Microsoft?']);
+    expect(questions.map((question) => question.answerOptions.map((option) => option.optionText)))
+      .toEqual([['Product', 'Other'], ['Product', 'Other']]);
+  });
+
+  it('keeps standalone URLs and product names that are part of a question', () => {
+    const [question] = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question 1: Which endpoint and product are configured?',
+        'https://certyiq.com/documentation',
+        'CertyIQ',
+        'A. Configured',
+        'B. Not configured',
+        'Answer: A',
+      ].join('\n'),
+    }]);
+    expect(question.questionText).toBe(
+      'Which endpoint and product are configured?\nhttps://certyiq.com/documentation\nCertyIQ',
+    );
+    expect(question.answerOptions).toHaveLength(2);
   });
 
   it('removes dump-site references and repeated promotional headers and footers without losing valid questions', () => {
