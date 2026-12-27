@@ -61,7 +61,7 @@ function parseQuestionBody(lines: string[], sourcePageStart?: number, sourcePage
     ? answerText.match(/\b[A-Z1-9]\b/gi)?.map((item) => item.toUpperCase()) ?? []
     : [];
   if (!options.length) warnings.push('NO_CHOICE_OPTIONS');
-  if (/\\b(?:HOTSPOT|DRAG\\s+DROP|MATCHING|ORDERING)\\b/i.test(questionText)) warnings.push('UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT');
+  if (/\b(?:HOTSPOT|DRAG\s+DROP|MATCHING|ORDERING)\b/i.test(questionText)) warnings.push('UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT');
   if (!answerText) warnings.push('NO_SUPPLIED_ANSWER');
   else if (!supplied.length) warnings.push('AMBIGUOUS_SUPPLIED_ANSWER');
   if (duplicateKeys) warnings.push('DUPLICATE_OPTION_LABEL');
