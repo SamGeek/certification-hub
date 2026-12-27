@@ -166,7 +166,7 @@ describe('ImportsService', () => {
       .rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('keeps a pending deletion retryable when storage cleanup fails', async () => {
+  it('keeps deletion retryable after a storage failure and a missing staging directory', async () => {
     const blobKey = '00000000-0000-4000-8000-000000000001.pdf';
     const groupId = '00000000-0000-4000-8000-000000000003';
     const previousStorage = process.env.IMPORT_STORAGE_DIR;
@@ -213,6 +213,9 @@ describe('ImportsService', () => {
       await expect(service.deleteImportGroup(groupId, 'operator-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(tx.importGroup.update).toHaveBeenCalledTimes(1);
       removeFile.mockRestore();
+      jest.spyOn(fs, 'readdir').mockRejectedValueOnce(
+        Object.assign(new Error('Staging directory disappeared'), { code: 'ENOENT' }),
+      );
       await expect(service.deleteImportGroup(groupId, 'operator-1'))
         .resolves.toEqual({ id: groupId, status: 'DELETED' });
       expect(tx.importGroup.update).toHaveBeenCalledTimes(1);

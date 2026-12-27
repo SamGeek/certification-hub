@@ -74,9 +74,11 @@ export function AdminImportWorkspace() {
   const [notice, setNotice] = useState("");
   const uploading = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const confirmedDeletedGroupIds = useRef(new Set<string>());
 
   const refreshGroups = useCallback(async () => {
-    setGroups(await listImportGroups());
+    const records = await listImportGroups();
+    setGroups(records.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
   }, []);
 
   const openGroup = useCallback(async (groupId: string) => {
@@ -104,7 +106,7 @@ export function AdminImportWorkspace() {
         if (!active) return;
         setVersionLabel((current) => current || proposeVersionLabel());
         setCertifications(records);
-        setGroups(batches);
+        setGroups(batches.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
         if (records[0]) setSelectedCertificationId(records[0].id);
       })
       .catch((cause: unknown) => {
@@ -266,6 +268,7 @@ export function AdminImportWorkspace() {
     setError("");
     try {
       await deleteImportGroup(group.id);
+      confirmedDeletedGroupIds.current.add(group.id);
       setGroups((current) => current.filter((item) => item.id !== group.id));
       if (selectedGroupId === group.id) {
         setSelectedGroupId("");
