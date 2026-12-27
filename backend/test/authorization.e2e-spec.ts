@@ -8,6 +8,8 @@ import { CertificationsController } from '../src/modules/certifications/certific
 import { CertificationsService } from '../src/modules/certifications/certifications.service';
 import { ImportsController } from '../src/modules/imports/imports.controller';
 import { ImportsService } from '../src/modules/imports/imports.service';
+import { QuestionBuilderController } from '../src/modules/question-builder/question-builder.controller';
+import { QuestionBuilderService } from '../src/modules/question-builder/question-builder.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 
 describe('Backend authorization matrix (e2e)', () => {
@@ -51,6 +53,19 @@ describe('Backend authorization matrix (e2e)', () => {
     validateImportGroup: jest.fn().mockResolvedValue({ id: 'batch' }),
     publishPackage: jest.fn().mockResolvedValue({ id: 'package' }),
   };
+  const questionBuilder = {
+    listCertifications: jest.fn().mockResolvedValue([]),
+    listPackages: jest.fn().mockResolvedValue([]),
+    createPackage: jest.fn().mockResolvedValue({ id: targetId }),
+    getPackage: jest.fn().mockResolvedValue({ id: targetId }),
+    addQuestion: jest.fn().mockResolvedValue({ id: targetId }),
+    updateQuestion: jest.fn().mockResolvedValue({ id: targetId }),
+    deleteQuestion: jest.fn().mockResolvedValue({ status: 'DELETED' }),
+    reorder: jest.fn().mockResolvedValue({ status: 'UPDATED' }),
+    validatePackage: jest.fn().mockResolvedValue({ id: targetId }),
+    publishPackage: jest.fn().mockResolvedValue({ id: targetId, status: 'PUBLISHED' }),
+    extractText: jest.fn().mockReturnValue({ questionText: 'Question' }),
+  };
   const adminRole = { id: 'admin-role' };
   const editorRole = { id: 'editor-role' };
   const transaction = {
@@ -93,7 +108,7 @@ describe('Backend authorization matrix (e2e)', () => {
     $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) => callback(transaction)),
   };
 
-  const api = (method: 'get' | 'post' | 'patch' | 'delete', path: string, role?: keyof typeof sessionIds) => {
+  const api = (method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, role?: keyof typeof sessionIds) => {
     let call = request(app.getHttpServer())[method](`/api${path}`)
       .set('Origin', 'http://localhost:3001')
       .set('X-Requested-With', 'certification-hub');
@@ -104,10 +119,11 @@ describe('Backend authorization matrix (e2e)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [CertificationsController, ImportsController, AdminUsersController],
+      controllers: [CertificationsController, ImportsController, QuestionBuilderController, AdminUsersController],
       providers: [
         { provide: CertificationsService, useValue: certifications },
         { provide: ImportsService, useValue: imports },
+        { provide: QuestionBuilderService, useValue: questionBuilder },
         { provide: PrismaService, useValue: prisma },
         {
           provide: AuthService,
@@ -142,7 +158,7 @@ describe('Backend authorization matrix (e2e)', () => {
   });
 
   const editorRoutes: Array<{
-    method: 'get' | 'post' | 'patch' | 'delete';
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete';
     path: string;
     body?: Record<string, unknown>;
     query?: string;
@@ -163,6 +179,28 @@ describe('Backend authorization matrix (e2e)', () => {
     { method: 'post', path: `/admin/imports/batches/${targetId}/review`, body: { questions: [] } },
     { method: 'post', path: `/admin/imports/batches/${targetId}/validate` },
     { method: 'post', path: `/admin/imports/packages/${targetId}/publish` },
+    { method: 'get', path: '/admin/question-builder/certifications' },
+    { method: 'get', path: `/admin/question-builder/packages?certificationId=${targetId}` },
+    { method: 'post', path: '/admin/question-builder/packages', body: { certificationId: targetId, versionLabel: 'v1' } },
+    { method: 'get', path: `/admin/question-builder/packages/${targetId}` },
+    { method: 'post', path: `/admin/question-builder/packages/${targetId}/questions`, body: {
+      questionText: 'Question', answerOptions: [
+        { optionKey: 'A', optionText: 'Correct', isCorrect: true },
+        { optionKey: 'B', optionText: 'Incorrect', isCorrect: false },
+      ],
+    } },
+    { method: 'put', path: `/admin/question-builder/packages/${targetId}/questions/${targetId}`, body: {
+      questionText: 'Question', answerOptions: [
+        { optionKey: 'A', optionText: 'Correct', isCorrect: true },
+        { optionKey: 'B', optionText: 'Incorrect', isCorrect: false },
+      ],
+    } },
+    { method: 'delete', path: `/admin/question-builder/packages/${targetId}/questions/${targetId}` },
+    { method: 'put', path: `/admin/question-builder/packages/${targetId}/reorder`, body: { questionIds: [targetId] } },
+    { method: 'post', path: `/admin/question-builder/packages/${targetId}/validate` },
+    { method: 'post', path: `/admin/question-builder/packages/${targetId}/publish` },
+    { method: 'post', path: '/admin/question-builder/extract-text', body: { text: '1. Question' } },
+    { method: 'post', path: '/admin/question-builder/extract-image' },
   ];
 
   const send = (

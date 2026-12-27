@@ -6,6 +6,7 @@ import { CertificationsModule } from './modules/certifications/certifications.mo
 import { ImportsModule } from './modules/imports/imports.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { QuestionBuilderModule } from './modules/question-builder/question-builder.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { AdminModule } from './modules/admin/admin.module';
     ImportsModule,
     AuthModule,
     AdminModule,
+    QuestionBuilderModule,
   ],
 })
 export class AppModule {}

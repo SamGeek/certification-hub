@@ -23,6 +23,7 @@ export default async function AdminCertificationsPage() {
       </section>
       <div className="admin-actions">
         <Link className="button" href="/admin/imports">Importer des banques PDF (local)</Link>
+        <Link className="button" href="/admin/question-builder">Question Builder (local)</Link>
         <Link className="button button-secondary" href="/admin/certifications/new">Créer une certification</Link>
       </div>
       <GlobalPricingSettings />
