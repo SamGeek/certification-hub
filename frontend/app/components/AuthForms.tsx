@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authRequest, AuthApiError } from "../../lib/auth-api";
 import { notifySessionChange } from "../../lib/session-navigation";
+import { safeLoginDestination } from "../../lib/auth-redirect";
 
 type AuthFormProps = { token?: string };
 
@@ -202,7 +203,7 @@ export function ResendVerificationForm() {
   );
 }
 
-export function LoginForm() {
+export function LoginForm({ returnTo = "/" }: { returnTo?: string }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -216,7 +217,7 @@ export function LoginForm() {
     try {
       await authRequest("/api/auth/login", { email, password });
       notifySessionChange();
-      router.push("/");
+      router.push(safeLoginDestination(returnTo));
     } catch (cause) {
       setError(cause instanceof AuthApiError ? cause.message : "La connexion a échoué.");
     } finally {

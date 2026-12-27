@@ -5,6 +5,7 @@ import { ResendVerificationForm, requestVerificationEmail } from "../app/compone
 import LoginPage from "../app/login/page";
 import ResendVerificationPage from "../app/resend-verification/page";
 import { authRequest, AuthApiError } from "../lib/auth-api";
+import { safeLoginDestination } from "../lib/auth-redirect";
 
 async function withApi(fetchImplementation: typeof fetch, run: () => Promise<void>) {
   const previousBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -50,6 +51,37 @@ test("authentication helper rejects endpoints outside the explicit allowlist", a
   });
 });
 
+test("login destination accepts only safe same-origin paths", () => {
+  assert.equal(safeLoginDestination("/admin/question-builder"), "/admin/question-builder");
+  assert.equal(safeLoginDestination("/admin/question-builder?tab=drafts#latest"), "/admin/question-builder?tab=drafts#latest");
+  for (const destination of [
+    undefined,
+    ["//attacker.example"],
+    "https://attacker.example",
+    "//attacker.example",
+    "/\\attacker.example",
+    "/%2f%2fattacker.example",
+    "/%zz",
+    "/login",
+  ]) {
+    assert.equal(safeLoginDestination(destination), "/");
+  }
+});
+
+test("login page passes a validated requested destination to the login form", async () => {
+  const page = await LoginPage({ searchParams: Promise.resolve({ returnTo: "/admin/question-builder" }) }) as unknown as {
+    props: { children: Array<{ props?: { returnTo?: string } }> };
+  };
+  const form = page.props.children.find((child) => child?.props?.returnTo !== undefined);
+  assert.equal(form?.props?.returnTo, "/admin/question-builder");
+
+  const unsafePage = await LoginPage({ searchParams: Promise.resolve({ returnTo: "https://attacker.example" }) }) as unknown as {
+    props: { children: Array<{ props?: { returnTo?: string } }> };
+  };
+  const unsafeForm = unsafePage.props.children.find((child) => child?.props?.returnTo !== undefined);
+  assert.equal(unsafeForm?.props?.returnTo, "/");
+});
+
 test("registration and logout use fixed endpoints and logout sends the session CSRF token", async () => {
   let calls = 0;
   await withApi(async (url, options) => {
@@ -74,8 +106,10 @@ test("registration and logout use fixed endpoints and logout sends the session C
   assert.equal(calls, 2);
 });
 
-test("login links to the dedicated resend form with accessible email and loading controls", () => {
-  const page = LoginPage() as { props: { children: Array<{ type?: unknown; props?: { children?: { props?: { href?: string } } } }> } };
+test("login links to the dedicated resend form with accessible email and loading controls", async () => {
+  const page = await LoginPage({ searchParams: Promise.resolve({}) }) as unknown as {
+    props: { children: Array<{ type?: unknown; props?: { children?: { props?: { href?: string } } } }> };
+  };
   assert.ok(!page.props.children.some((child) => child?.type === ResendVerificationForm));
   const resendPage = ResendVerificationPage() as { props: { children: Array<{ type?: unknown }> } };
   assert.ok(resendPage.props.children.some((child) => child?.type === ResendVerificationForm));
