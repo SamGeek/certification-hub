@@ -11,7 +11,7 @@ export type SourcePage = { pageNumber: number; text: string };
 
 const explicitQuestionStart = /^\s*(?:question|q)\s*[:.#-]?\s*#?\s*(\d{1,4})\b(?:\s*[).:\-–—]\s*|\s+|$)(.*)$/i;
 const numberedQuestionStart = /^\s*(\d{1,4})\s*[).:\-–—](?:\s+|$)(.*)$/;
-const optionLine = /^\s*(?:(?:option|choice)\s+)?(?:\(([A-Z1-9])\)|([A-Z1-9])\s*[).:\-])(?:\s+|(?<=\)))(\S.*)$/i;
+const optionLine = /^\s*(?:(?:option|choice)\s+)?(?:\(([A-Z1-9])\)|([A-Z1-9])\s*[).:-])(?:\s+|(?<=\)))(\S.*)$/i;
 const answerLine = /^\s*(?:(?:correct|suggested)\s+)?(?:answers?|answer\s+key|réponses?|reponses?)(?:\s+correct(?:e|es)?)?\s*(?:[:\-–—]\s*|\b(?:is|est)\s+)(.*)$/i;
 const explanationLine = /^\s*(?:explanations?|rationale|explications?|justification|solution)\s*[:\-–—]\s*(.*)$/i;
 const answerKeys = /^\s*\(?[A-Z1-9]\)?(?:\s*(?:[,;/&+]|and\b|et\b)\s*\(?[A-Z1-9]\)?)*\s*\.?\s*$/i;
@@ -117,6 +117,7 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
 /** Legacy single-page parser retained for compatibility with existing imports/tests. */
 export function parsePageQuestions(pageText: string): ParsedQuestion[] {
   const parsed: ParsedQuestion[] = [];
+  let unparsed = false;
   let current: {
     prompt: string[]; options: Array<{ key: string; lines: string[] }>;
     answers: string[]; explanation: string[];
@@ -139,6 +140,7 @@ export function parsePageQuestions(pageText: string): ParsedQuestion[] {
     if (duplicateKeys) warnings.push('DUPLICATE_OPTION_LABEL');
     if (keys.some((key) => /^\d$/.test(key))) warnings.push('NUMERIC_LABELS_REQUIRE_REVIEW');
     if (supplied.some((key) => !keys.includes(key))) warnings.push('ANSWER_KEY_NOT_IN_OPTIONS');
+    if (unparsed) warnings.push('UNPARSED_SOURCE_TEXT');
     const safeAnswers = duplicateKeys || item.warnings.includes('MULTIPLE_ANSWER_MARKERS')
       || supplied.some((key) => !keys.includes(key)) ? [] : supplied;
     parsed.push({
@@ -150,6 +152,7 @@ export function parsePageQuestions(pageText: string): ParsedQuestion[] {
       explanationText: item.explanation.join('\n').trim() || null,
       warnings: [...new Set(warnings)],
     });
+    unparsed = false;
   };
 
   const lines = pageText.split(/\r?\n/);
@@ -162,7 +165,7 @@ export function parsePageQuestions(pageText: string): ParsedQuestion[] {
     const key = (option?.[1] ?? option?.[2])?.toUpperCase();
     const marker = key && /^\d$/.test(key) ? line.match(/\d\s*([).:-])/)?.[1] : undefined;
     const numericOption = Boolean(current && option && key && /^\d$/.test(key)
-      && !explicit && !numbered && current.section !== 'answer' && current.section !== 'explanation'
+      && !explicit && current.section !== 'answer' && current.section !== 'explanation'
       && (current.options.length === 0 || current.options.every((choice) => /^\d$/.test(choice.key)))
       && (!current.numericMarker || current.numericMarker === marker)
       && (current.options.length === 0 ? key === '1' : Number(key) > Number(current.options[current.options.length - 1].key)));
@@ -173,7 +176,10 @@ export function parsePageQuestions(pageText: string): ParsedQuestion[] {
         options: [], answers: [], explanation: [], section: 'prompt', warnings: [] };
       continue;
     }
-    if (!current) continue;
+    if (!current) {
+      unparsed = true;
+      continue;
+    }
     const answer = line.match(answerLine);
     const explanation = line.match(explanationLine);
     if (answer) {
