@@ -26,7 +26,7 @@ import { promisify } from 'node:util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
-import { parsePageQuestions } from './question-parser';
+import { parseDocumentQuestions } from './question-parser';
 import { privateDocumentPath, privateStorageRoot } from './private-storage';
 import { MAX_FILE_BYTES, pdfPageCount } from './import-limits';
 import { selectOcrLanguages } from './ocr-languages';
@@ -807,10 +807,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processBatch(batchId: string): Promise<void> {
-    const batch = await this.prisma.importBatch.findUnique({
-      where: { id: batchId },
-      include: { sourceDocument: true },
-    });
+    const batch = await this.prisma.importBatch.findUnique({ where: { id: batchId }, include: { sourceDocument: true } });
     if (!batch) return;
     const documentPath = privateDocumentPath(batch.sourceDocument.blobKey);
     if (!existsSync(documentPath)) throw new Error('Stored PDF is unavailable; retry after restoring the private file');
@@ -821,7 +818,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       .split('\n').find((line) => line.trim())?.trim() ?? 'Poppler';
     await this.prisma.importBatch.update({
       where: { id: batchId },
-      data: { pagesTotal: pageCount, parserName: 'Poppler pdftotext + deterministic question pattern parser', parserVersion },
+      data: { pagesTotal: pageCount, parserName: 'Poppler + document-level deterministic question parser', parserVersion },
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -830,21 +827,20 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       await tx.importPageResult.deleteMany({ where: { importBatchId: batchId } });
     });
 
+    const wholeDocument = await this.runTool('pdftotext', ['-layout', documentPath, '-'], 60_000);
+    const extractedPages = wholeDocument.stdout.split('\f');
+    const pages: Array<{ pageNumber: number; text: string; extractionMethod: ExtractionMethod; warningCodes: string[] }> = [];
     let hasOcr = false;
     let ocrLanguages: string | undefined;
+
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-      const extracted = await this.runTool(
-        'pdftotext',
-        ['-f', String(pageNumber), '-l', String(pageNumber), '-layout', documentPath, '-'],
-        15_000,
-      );
-      let text = extracted.stdout;
+      let text = extractedPages[pageNumber - 1] ?? '';
       let extractionMethod: ExtractionMethod = ExtractionMethod.PDF_TEXT;
-      let warningCodes: string[] = [];
+      const warningCodes: string[] = [];
       if (text.replace(/[\s\W_]/g, '').length < 20) {
         ocrLanguages ??= selectOcrLanguages((await this.runTool('tesseract', ['--list-langs'], 10_000)).stdout);
-        const imagePrefix = join(privateStorageRoot(), 'staging', `${batchId}-${pageNumber}-${randomUUID()}`);
-        const imagePath = `${imagePrefix}.png`;
+        const imagePrefix = join(privateStorageRoot(), 'staging', batchId + '-' + pageNumber + '-' + randomUUID());
+        const imagePath = imagePrefix + '.png';
         try {
           await this.runTool('pdftoppm', [
             '-f', String(pageNumber), '-l', String(pageNumber), '-singlefile', '-png', '-scale-to', '2000',
@@ -853,81 +849,76 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           const ocr = await this.runTool('tesseract', [imagePath, 'stdout', '-l', ocrLanguages], 30_000);
           text = ocr.stdout;
           extractionMethod = ExtractionMethod.OCR;
-          warningCodes = ['OCR_TRANSCRIPTION_REQUIRES_REVIEW'];
+          warningCodes.push('OCR_TRANSCRIPTION_REQUIRES_REVIEW');
           hasOcr = true;
         } finally {
           await fs.rm(imagePath, { force: true });
         }
       }
       if (text.length > 500_000) throw new Error('A PDF page exceeds the supported extracted-text limit');
-      const questions = parsePageQuestions(text);
-      if (questions.length === 0) warningCodes.push('NO_RECOGNIZED_QUESTION_MARKERS');
-      const status = warningCodes.length > 0
-        ? PageResultStatus.NEEDS_REVIEW
-        : PageResultStatus.OK;
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${batch.contentPackageId}::uuid FOR UPDATE`;
-        const maxOrder = await tx.dumpQuestion.aggregate({
-          where: { contentPackageId: batch.contentPackageId },
-          _max: { displayOrder: true },
-        });
-        let displayOrder = (maxOrder._max.displayOrder ?? -1) + 1;
+      pages.push({ pageNumber, text, extractionMethod, warningCodes });
+    }
+
+    const parsedQuestions = parseDocumentQuestions(pages.map(({ pageNumber, text }) => ({ pageNumber, text })));
+    if (!parsedQuestions.length && pages.length) pages[0].warningCodes.push('NO_RECOGNIZED_QUESTION_MARKERS');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw\`SELECT id FROM content_packages WHERE id = \${batch.contentPackageId}::uuid FOR UPDATE\`;
+      const maxOrder = await tx.dumpQuestion.aggregate({
+        where: { contentPackageId: batch.contentPackageId },
+        _max: { displayOrder: true },
+      });
+      let displayOrder = (maxOrder._max.displayOrder ?? -1) + 1;
+
+      for (const page of pages) {
         await tx.importPageResult.create({
           data: {
             importBatchId: batchId,
-            pageNumber,
-            extractionMethod,
-            extractedText: text,
-            status,
-            warningCodes,
+            pageNumber: page.pageNumber,
+            extractionMethod: page.extractionMethod,
+            extractedText: page.text,
+            status: page.warningCodes.length ? PageResultStatus.NEEDS_REVIEW : PageResultStatus.OK,
+            warningCodes: page.warningCodes,
           },
         });
-        await tx.importBatch.update({
-          where: { id: batchId },
-          data: { startedAt: new Date() },
-        });
-        for (const parsed of questions) {
-          const question = await tx.dumpQuestion.create({
-            data: {
-              contentPackageId: batch.contentPackageId,
-              importBatchId: batchId,
-              sourcePageStart: pageNumber,
-              sourcePageEnd: pageNumber,
-              questionType: parsed.questionType as QuestionType,
-              questionText: parsed.questionText,
-              displayOrder: displayOrder++,
-              reviewStatus: ReviewStatus.NEEDS_REVIEW,
-              answerOptions: {
-                create: parsed.answerOptions.map((option, index) => ({
-                  optionKey: option.optionKey,
-                  optionText: option.optionText,
-                  isCorrect: option.isCorrect,
-                  displayOrder: index,
-                })),
-              },
-              explanation: parsed.explanationText
-                ? { create: { explanationText: parsed.explanationText, sourcePageStart: pageNumber, sourcePageEnd: pageNumber } }
-                : undefined,
-            },
-            select: { id: true },
-          });
-          if (parsed.warnings.length) {
-            await tx.importWarning.createMany({
-              data: parsed.warnings.map((code) => ({
-                importBatchId: batchId,
-                questionId: question.id,
-                pageNumber,
-                severity: code === 'NO_SUPPLIED_ANSWER' || code === 'NO_CHOICE_OPTIONS'
-                  ? WarningSeverity.ERROR
-                  : WarningSeverity.WARNING,
-                code,
-                message: this.warningMessage(code),
+      }
+      for (const parsed of parsedQuestions) {
+        const sourcePageStart = parsed.sourcePageStart ?? 1;
+        const sourcePageEnd = parsed.sourcePageEnd ?? sourcePageStart;
+        const question = await tx.dumpQuestion.create({
+          data: {
+            contentPackageId: batch.contentPackageId,
+            importBatchId: batchId,
+            sourcePageStart,
+            sourcePageEnd,
+            questionType: parsed.questionType as QuestionType,
+            questionText: parsed.questionText,
+            displayOrder: displayOrder++,
+            reviewStatus: ReviewStatus.NEEDS_REVIEW,
+            answerOptions: {
+              create: parsed.answerOptions.map((option, index) => ({
+                optionKey: option.optionKey, optionText: option.optionText,
+                isCorrect: option.isCorrect, displayOrder: index,
               })),
-            });
-          }
+            },
+            explanation: parsed.explanationText
+              ? { create: { explanationText: parsed.explanationText, sourcePageStart, sourcePageEnd } }
+              : undefined,
+          },
+          select: { id: true },
+        });
+        if (parsed.warnings.length) {
+          await tx.importWarning.createMany({
+            data: parsed.warnings.map((code) => ({
+              importBatchId: batchId, questionId: question.id, pageNumber: sourcePageStart,
+              severity: code === 'NO_SUPPLIED_ANSWER' || code === 'NO_CHOICE_OPTIONS'
+                ? WarningSeverity.ERROR : WarningSeverity.WARNING,
+              code, message: this.warningMessage(code),
+            })),
+          });
         }
-      });
-    }
+      }
+    });
 
     const totalQuestions = await this.prisma.dumpQuestion.count({ where: { importBatchId: batchId } });
     const warningsCount = await this.prisma.importWarning.count({ where: { importBatchId: batchId } });
@@ -938,14 +929,10 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       where: { id: batchId },
       data: {
         status: 'IN_REVIEW',
-        parserName: 'Poppler pdftotext + deterministic question pattern parser',
-        parserVersion,
-        ocrProvider: hasOcr ? 'Tesseract (eng+fra transcription only)' : null,
-        ocrVersion,
-        pagesTotal: pageCount,
-        questionsDetected: totalQuestions,
-        warningsCount,
-        completedAt: new Date(),
+        parserName: 'Poppler + document-level deterministic question parser',
+        parserVersion, ocrProvider: hasOcr ? 'Tesseract (eng+fra transcription only)' : null,
+        ocrVersion, pagesTotal: pageCount, questionsDetected: totalQuestions,
+        warningsCount, completedAt: new Date(),
       },
     });
     await this.refreshPackageStatus(batchId);
