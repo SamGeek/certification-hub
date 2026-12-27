@@ -108,3 +108,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
 export async function POST(request: NextRequest, context: RouteContext): Promise<Response> {
   return proxy(request, context);
 }
+
+export async function DELETE(request: NextRequest, context: RouteContext): Promise<Response> {
+  return proxy(request, context);
+}

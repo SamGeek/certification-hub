@@ -21,6 +21,7 @@ describe('Protected PDF import routes (e2e)', () => {
     createImportGroup: jest.fn(),
     listImportGroups: jest.fn(),
     getImportGroup: jest.fn(),
+    deleteImportGroup: jest.fn(),
     retryImportGroup: jest.fn(),
     reviewImportGroup: jest.fn(),
     validateImportGroup: jest.fn(),
@@ -125,5 +126,12 @@ describe('Protected PDF import routes (e2e)', () => {
       .post('/api/admin/imports/packages/00000000-0000-4000-8000-000000000000/publish')
       .expect(401);
     expect(service.publishPackage).not.toHaveBeenCalled();
+  });
+
+  it('requires a valid server session before deleting an import group', async () => {
+    await request(app.getHttpServer())
+      .delete('/api/admin/imports/batches/00000000-0000-4000-8000-000000000000')
+      .expect(401);
+    expect(service.deleteImportGroup).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { parsePageQuestions } from './question-parser';
+import { parseDocumentQuestions, parsePageQuestions } from './question-parser';
 
 describe('parsePageQuestions', () => {
   it('preserves supplied wording, choices, answers and explanations without completing content', () => {
@@ -132,5 +132,70 @@ describe('parsePageQuestions', () => {
     expect(questions[0].questionText).toBe('Compare:\n1.5 million items\n3-tier architecture');
     expect(questions[1].answerOptions).toHaveLength(2);
     expect(questions[2].questionText).toBe('Next question');
+  });
+});
+
+
+describe('parseDocumentQuestions', () => {
+  it('recognizes Question: N headers and keeps a question together across PDF pages', () => {
+    const questions = parseDocumentQuestions([
+      { pageNumber: 4, text: [
+        'Question: 7 CertyIQ',
+        'Which hook runs after a failed execution?',
+        'A. postToolUse',
+        'B. sessionEnd',
+        'C. errorOccurred',
+        'D. agentStop',
+        'Answer: C',
+        'Explanation: The hook receives failure context.',
+      ].join('\n') },
+      { pageNumber: 5, text: [
+        'The supplied explanation continues on this page.',
+        'Question: 8 CertyIQ',
+        'What should you do before a complex refactor?',
+        'A. Start with --allow-all',
+        'B. Switch to plan mode',
+        'Answer: B',
+      ].join('\n') },
+    ]);
+
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toMatchObject({
+      questionText: 'Which hook runs after a failed execution?',
+      sourcePageStart: 4,
+      sourcePageEnd: 5,
+      explanationText: 'The hook receives failure context.\nThe supplied explanation continues on this page.',
+    });
+    expect(questions[0].answerOptions.find((option) => option.optionKey === 'C')?.isCorrect).toBe(true);
+    expect(questions[1]).toMatchObject({
+      questionText: 'What should you do before a complex refactor?',
+      sourcePageStart: 5,
+      sourcePageEnd: 5,
+    });
+  });
+
+  it('does not absorb the previous answer or explanation into the next question', () => {
+    const [first, second] = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question: 6',
+        'Which hook handles failures?',
+        'A. postToolUse',
+        'B. sessionEnd',
+        'C. errorOccurred',
+        'Answer: C',
+        'Explanation: Failure hook.',
+        'Question: 7',
+        'What is plan mode?',
+        'A. Read-only planning',
+        'B. Automatic execution',
+        'Answer: A',
+      ].join('\n'),
+    }]);
+    expect(first.questionText).toBe('Which hook handles failures?');
+    expect(first.explanationText).toBe('Failure hook.');
+    expect(second.questionText).toBe('What is plan mode?');
+    expect(second.explanationText).toBeNull();
+    expect(second.answerOptions[0].isCorrect).toBe(true);
   });
 });

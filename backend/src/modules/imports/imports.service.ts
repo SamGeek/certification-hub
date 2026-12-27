@@ -6,6 +6,7 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ExtractionMethod,
@@ -26,7 +27,7 @@ import { promisify } from 'node:util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePackageDto } from './dto/create-package.dto';
 import { ReviewImportDto } from './dto/review-import.dto';
-import { parsePageQuestions } from './question-parser';
+import { parseDocumentQuestions } from './question-parser';
 import { privateDocumentPath, privateStorageRoot } from './private-storage';
 import { MAX_FILE_BYTES, pdfPageCount } from './import-limits';
 import { selectOcrLanguages } from './ocr-languages';
@@ -277,6 +278,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     return groups.map((group) => ({
       id: group.id,
       createdAt: group.createdAt,
+      deletionPending: group.deletionRequestedAt !== null,
       certification: group.contentPackage.certification,
       contentPackage: {
         id: group.contentPackage.id,
@@ -332,6 +334,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     return {
       id: group.id,
       createdAt: group.createdAt,
+      deletionPending: group.deletionRequestedAt !== null,
       status: this.groupStatus(group.batches.map((batch) => batch.status), group.contentPackage.status),
       certification: group.contentPackage.certification,
       contentPackage: {
@@ -382,12 +385,157 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async deleteImportGroup(groupId: string, actorId: string): Promise<{ id: string; status: 'DELETED' }> {
+    const initial = await this.prisma.importGroup.findUnique({
+      where: { id: groupId },
+      select: { contentPackage: { select: { certificationId: true } } },
+    });
+    if (!initial) throw new NotFoundException('Import batch not found');
+
+    const certificationId = initial.contentPackage.certificationId;
+    const deletion = await this.prisma.$transaction(async (tx) => {
+      await this.lockCertification(tx, certificationId);
+      await tx.$queryRaw`SELECT id FROM import_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
+      const group = await tx.importGroup.findUnique({
+        where: { id: groupId },
+        include: {
+          contentPackage: { select: { id: true, status: true } },
+          batches: {
+            select: {
+              id: true,
+              status: true,
+              sourceDocument: {
+                select: {
+                  id: true,
+                  blobKey: true,
+                  importBatches: { select: { importGroupId: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!group) throw new NotFoundException('Import batch not found');
+      if (['APPROVED', 'PUBLISHED', 'SUPERSEDED'].includes(group.contentPackage.status)) {
+        throw new ConflictException('This import belongs to an approved or published version and cannot be deleted');
+      }
+      if (group.batches.some((batch) => batch.status === 'PROCESSING')) {
+        throw new ConflictException('Wait for active PDF processing to finish, then retry the deletion');
+      }
+      const batchIds = group.batches.map((batch) => batch.id);
+      if (batchIds.length) {
+        const protectedQuestion = await tx.dumpQuestion.findFirst({
+          where: {
+            importBatchId: { in: batchIds },
+            OR: [
+              { isPublished: true },
+              { reviewStatus: 'APPROVED' },
+              { freeSelections: { some: {} } },
+              { sessionQuestions: { some: {} } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (protectedQuestion) {
+          throw new ConflictException('This import contains published or referenced questions and cannot be deleted');
+        }
+      }
+      if (!group.deletionRequestedAt) {
+        await tx.importGroup.update({
+          where: { id: groupId },
+          data: { deletionRequestedAt: new Date() },
+        });
+      }
+      const documents = new Map<string, { blobKey: string; exclusivelyOwned: boolean }>();
+      for (const batch of group.batches) {
+        if (!documents.has(batch.sourceDocument.id)) {
+          documents.set(batch.sourceDocument.id, {
+            blobKey: batch.sourceDocument.blobKey,
+            exclusivelyOwned: batch.sourceDocument.importBatches
+              .every((reference) => reference.importGroupId === groupId),
+          });
+        }
+      }
+      return {
+        packageId: group.contentPackage.id,
+        batchIds,
+        documents: [...documents.entries()].map(([id, document]) => ({ id, ...document })),
+      };
+    });
+
+    try {
+      for (const document of deletion.documents) {
+        if (document.exclusivelyOwned) {
+          await fs.rm(privateDocumentPath(document.blobKey), { force: true });
+        }
+      }
+      const staging = join(privateStorageRoot(), 'staging');
+      const stagedFiles = await fs.readdir(staging);
+      await Promise.all(stagedFiles
+        .filter((filename) => deletion.batchIds.some((batchId) => filename.startsWith(`${batchId}-`)))
+        .map((filename) => fs.rm(join(staging, filename), { force: true, recursive: true })));
+    } catch (error) {
+      this.logger.error(`Import group ${groupId} storage cleanup is pending`, error);
+      throw new ServiceUnavailableException('Deletion is pending because private files could not be cleaned up. Retry the deletion.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockCertification(tx, certificationId);
+      await tx.$queryRaw`SELECT id FROM import_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
+      const current = await tx.importGroup.findUnique({
+        where: { id: groupId },
+        select: {
+          deletionRequestedAt: true,
+          contentPackageId: true,
+          batches: { select: { id: true } },
+        },
+      });
+      if (!current) return;
+      if (!current.deletionRequestedAt) {
+        throw new ConflictException('Import group deletion is no longer pending');
+      }
+      const currentBatchIds = current.batches.map((batch) => batch.id);
+      await tx.dumpQuestion.deleteMany({ where: { importBatchId: { in: currentBatchIds } } });
+      await tx.importGroup.delete({ where: { id: groupId } });
+      const exclusivelyOwnedDocumentIds = deletion.documents
+        .filter((document) => document.exclusivelyOwned)
+        .map((document) => document.id);
+      if (exclusivelyOwnedDocumentIds.length) {
+        await tx.sourceDocument.deleteMany({
+          where: { id: { in: exclusivelyOwnedDocumentIds }, importBatches: { none: {} } },
+        });
+      }
+      const remainingBatches = await tx.importBatch.count({
+        where: { contentPackageId: current.contentPackageId },
+      });
+      if (remainingBatches === 0) {
+        await tx.contentPackage.updateMany({
+          where: { id: current.contentPackageId, status: { in: ['IMPORTING', 'IN_REVIEW'] } },
+          data: { status: 'DRAFT' },
+        });
+      }
+      await tx.auditEvent.create({
+        data: {
+          actorUserId: actorId,
+          action: 'IMPORT_GROUP_DELETED',
+          entityType: 'IMPORT_GROUP',
+          entityId: groupId,
+          metadata: { fileCount: deletion.batchIds.length },
+        },
+      });
+    });
+    return { id: groupId, status: 'DELETED' };
+  }
+
   async retryImportGroup(groupId: string) {
     const group = await this.prisma.importGroup.findUnique({
       where: { id: groupId },
       include: { contentPackage: { select: { status: true } }, batches: { select: { id: true, status: true } } },
     });
     if (!group) throw new NotFoundException('Import batch not found');
+    if (group.deletionRequestedAt) {
+      throw new ConflictException('Import group deletion is pending');
+    }
     if (['APPROVED', 'PUBLISHED', 'SUPERSEDED'].includes(group.contentPackage.status)) {
       throw new ConflictException('Validated content cannot be retried');
     }
@@ -456,6 +604,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
 
     await this.prisma.$transaction(async (tx) => {
       await this.lockCertification(tx, group.contentPackage.certificationId);
+      const currentGroup = await tx.importGroup.findUnique({
+        where: { id: groupId },
+        select: { deletionRequestedAt: true },
+      });
+      if (!currentGroup || currentGroup.deletionRequestedAt) {
+        throw new ConflictException('Import group deletion is pending');
+      }
       const currentPackage = await tx.contentPackage.findUnique({
         where: { id: group.contentPackage.id },
         select: { status: true },
@@ -653,6 +808,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
 
     await this.prisma.$transaction(async (tx) => {
       await this.lockCertification(tx, group.contentPackage.certificationId);
+      const currentGroup = await tx.importGroup.findUnique({
+        where: { id: groupId },
+        select: { deletionRequestedAt: true },
+      });
+      if (!currentGroup || currentGroup.deletionRequestedAt) {
+        throw new ConflictException('Import group deletion is pending');
+      }
       const currentBatches = await tx.importBatch.findMany({
         where: { importGroupId: groupId },
         include: {
@@ -767,20 +929,44 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     try {
       const staleAt = new Date(Date.now() - 2 * 60 * 1000);
       await this.prisma.importBatch.updateMany({
-        where: { status: 'PROCESSING', startedAt: { lt: staleAt } },
+        where: {
+          status: 'PROCESSING',
+          startedAt: { lt: staleAt },
+          OR: [
+            { importGroupId: null },
+            { importGroup: { is: { deletionRequestedAt: null } } },
+          ],
+        },
         data: { status: 'QUEUED', errorSummary: 'Processing was interrupted; the job was requeued.' },
       });
-      const batch = await this.prisma.importBatch.findFirst({
-        where: { status: 'QUEUED' },
-        select: { id: true },
-        orderBy: { createdAt: 'asc' },
+      const batch = await this.prisma.$transaction(async (tx) => {
+        const candidate = await tx.importBatch.findFirst({
+          where: {
+            status: 'QUEUED',
+            OR: [
+              { importGroupId: null },
+              { importGroup: { is: { deletionRequestedAt: null } } },
+            ],
+          },
+          select: { id: true, importGroupId: true },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (!candidate) return null;
+        if (candidate.importGroupId) {
+          await tx.$queryRaw`SELECT id FROM import_groups WHERE id = ${candidate.importGroupId}::uuid FOR UPDATE`;
+          const group = await tx.importGroup.findUnique({
+            where: { id: candidate.importGroupId },
+            select: { deletionRequestedAt: true },
+          });
+          if (!group || group.deletionRequestedAt) return null;
+        }
+        const claimed = await tx.importBatch.updateMany({
+          where: { id: candidate.id, status: 'QUEUED' },
+          data: { status: 'PROCESSING', startedAt: new Date(), completedAt: null, errorSummary: null },
+        });
+        return claimed.count ? { id: candidate.id } : null;
       });
       if (!batch) return;
-      const claimed = await this.prisma.importBatch.updateMany({
-        where: { id: batch.id, status: 'QUEUED' },
-        data: { status: 'PROCESSING', startedAt: new Date(), completedAt: null, errorSummary: null },
-      });
-      if (claimed.count === 0) return;
       claimedBatchId = batch.id;
       await this.processBatch(batch.id);
     } catch (error) {
@@ -807,10 +993,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processBatch(batchId: string): Promise<void> {
-    const batch = await this.prisma.importBatch.findUnique({
-      where: { id: batchId },
-      include: { sourceDocument: true },
-    });
+    const batch = await this.prisma.importBatch.findUnique({ where: { id: batchId }, include: { sourceDocument: true } });
     if (!batch) return;
     const documentPath = privateDocumentPath(batch.sourceDocument.blobKey);
     if (!existsSync(documentPath)) throw new Error('Stored PDF is unavailable; retry after restoring the private file');
@@ -821,7 +1004,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       .split('\n').find((line) => line.trim())?.trim() ?? 'Poppler';
     await this.prisma.importBatch.update({
       where: { id: batchId },
-      data: { pagesTotal: pageCount, parserName: 'Poppler pdftotext + deterministic question pattern parser', parserVersion },
+      data: { pagesTotal: pageCount, parserName: 'Poppler + document-level deterministic question parser', parserVersion },
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -830,8 +1013,11 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       await tx.importPageResult.deleteMany({ where: { importBatchId: batchId } });
     });
 
+    const pages: Array<{ pageNumber: number; text: string; extractionMethod: ExtractionMethod; warningCodes: string[] }> = [];
     let hasOcr = false;
     let ocrLanguages: string | undefined;
+    let totalExtractedCharacters = 0;
+
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       const extracted = await this.runTool(
         'pdftotext',
@@ -840,11 +1026,11 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       );
       let text = extracted.stdout;
       let extractionMethod: ExtractionMethod = ExtractionMethod.PDF_TEXT;
-      let warningCodes: string[] = [];
+      const warningCodes: string[] = [];
       if (text.replace(/[\s\W_]/g, '').length < 20) {
         ocrLanguages ??= selectOcrLanguages((await this.runTool('tesseract', ['--list-langs'], 10_000)).stdout);
-        const imagePrefix = join(privateStorageRoot(), 'staging', `${batchId}-${pageNumber}-${randomUUID()}`);
-        const imagePath = `${imagePrefix}.png`;
+        const imagePrefix = join(privateStorageRoot(), 'staging', batchId + '-' + pageNumber + '-' + randomUUID());
+        const imagePath = imagePrefix + '.png';
         try {
           await this.runTool('pdftoppm', [
             '-f', String(pageNumber), '-l', String(pageNumber), '-singlefile', '-png', '-scale-to', '2000',
@@ -853,81 +1039,78 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           const ocr = await this.runTool('tesseract', [imagePath, 'stdout', '-l', ocrLanguages], 30_000);
           text = ocr.stdout;
           extractionMethod = ExtractionMethod.OCR;
-          warningCodes = ['OCR_TRANSCRIPTION_REQUIRES_REVIEW'];
+          warningCodes.push('OCR_TRANSCRIPTION_REQUIRES_REVIEW');
           hasOcr = true;
         } finally {
           await fs.rm(imagePath, { force: true });
         }
       }
       if (text.length > 500_000) throw new Error('A PDF page exceeds the supported extracted-text limit');
-      const questions = parsePageQuestions(text);
-      if (questions.length === 0) warningCodes.push('NO_RECOGNIZED_QUESTION_MARKERS');
-      const status = warningCodes.length > 0
-        ? PageResultStatus.NEEDS_REVIEW
-        : PageResultStatus.OK;
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${batch.contentPackageId}::uuid FOR UPDATE`;
-        const maxOrder = await tx.dumpQuestion.aggregate({
-          where: { contentPackageId: batch.contentPackageId },
-          _max: { displayOrder: true },
-        });
-        let displayOrder = (maxOrder._max.displayOrder ?? -1) + 1;
+      totalExtractedCharacters += text.length;
+      if (totalExtractedCharacters > 100_000_000) throw new Error('The PDF exceeds the supported total extracted-text limit');
+      pages.push({ pageNumber, text, extractionMethod, warningCodes });
+    }
+
+    const parsedQuestions = parseDocumentQuestions(pages.map(({ pageNumber, text }) => ({ pageNumber, text })));
+    if (!parsedQuestions.length && pages.length) pages[0].warningCodes.push('NO_RECOGNIZED_QUESTION_MARKERS');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${batch.contentPackageId}::uuid FOR UPDATE`;
+      const maxOrder = await tx.dumpQuestion.aggregate({
+        where: { contentPackageId: batch.contentPackageId },
+        _max: { displayOrder: true },
+      });
+      let displayOrder = (maxOrder._max.displayOrder ?? -1) + 1;
+
+      for (const page of pages) {
         await tx.importPageResult.create({
           data: {
             importBatchId: batchId,
-            pageNumber,
-            extractionMethod,
-            extractedText: text,
-            status,
-            warningCodes,
+            pageNumber: page.pageNumber,
+            extractionMethod: page.extractionMethod,
+            extractedText: page.text,
+            status: page.warningCodes.length ? PageResultStatus.NEEDS_REVIEW : PageResultStatus.OK,
+            warningCodes: page.warningCodes,
           },
         });
-        await tx.importBatch.update({
-          where: { id: batchId },
-          data: { startedAt: new Date() },
-        });
-        for (const parsed of questions) {
-          const question = await tx.dumpQuestion.create({
-            data: {
-              contentPackageId: batch.contentPackageId,
-              importBatchId: batchId,
-              sourcePageStart: pageNumber,
-              sourcePageEnd: pageNumber,
-              questionType: parsed.questionType as QuestionType,
-              questionText: parsed.questionText,
-              displayOrder: displayOrder++,
-              reviewStatus: ReviewStatus.NEEDS_REVIEW,
-              answerOptions: {
-                create: parsed.answerOptions.map((option, index) => ({
-                  optionKey: option.optionKey,
-                  optionText: option.optionText,
-                  isCorrect: option.isCorrect,
-                  displayOrder: index,
-                })),
-              },
-              explanation: parsed.explanationText
-                ? { create: { explanationText: parsed.explanationText, sourcePageStart: pageNumber, sourcePageEnd: pageNumber } }
-                : undefined,
-            },
-            select: { id: true },
-          });
-          if (parsed.warnings.length) {
-            await tx.importWarning.createMany({
-              data: parsed.warnings.map((code) => ({
-                importBatchId: batchId,
-                questionId: question.id,
-                pageNumber,
-                severity: code === 'NO_SUPPLIED_ANSWER' || code === 'NO_CHOICE_OPTIONS'
-                  ? WarningSeverity.ERROR
-                  : WarningSeverity.WARNING,
-                code,
-                message: this.warningMessage(code),
+      }
+      for (const parsed of parsedQuestions) {
+        const sourcePageStart = parsed.sourcePageStart ?? 1;
+        const sourcePageEnd = parsed.sourcePageEnd ?? sourcePageStart;
+        const question = await tx.dumpQuestion.create({
+          data: {
+            contentPackageId: batch.contentPackageId,
+            importBatchId: batchId,
+            sourcePageStart,
+            sourcePageEnd,
+            questionType: parsed.questionType as QuestionType,
+            questionText: parsed.questionText,
+            displayOrder: displayOrder++,
+            reviewStatus: ReviewStatus.NEEDS_REVIEW,
+            answerOptions: {
+              create: parsed.answerOptions.map((option, index) => ({
+                optionKey: option.optionKey, optionText: option.optionText,
+                isCorrect: option.isCorrect, displayOrder: index,
               })),
-            });
-          }
+            },
+            explanation: parsed.explanationText
+              ? { create: { explanationText: parsed.explanationText, sourcePageStart, sourcePageEnd } }
+              : undefined,
+          },
+          select: { id: true },
+        });
+        if (parsed.warnings.length) {
+          await tx.importWarning.createMany({
+            data: parsed.warnings.map((code) => ({
+              importBatchId: batchId, questionId: question.id, pageNumber: sourcePageStart,
+              severity: code === 'NO_SUPPLIED_ANSWER' || code === 'NO_CHOICE_OPTIONS'
+                ? WarningSeverity.ERROR : WarningSeverity.WARNING,
+              code, message: this.warningMessage(code),
+            })),
+          });
         }
-      });
-    }
+      }
+    });
 
     const totalQuestions = await this.prisma.dumpQuestion.count({ where: { importBatchId: batchId } });
     const warningsCount = await this.prisma.importWarning.count({ where: { importBatchId: batchId } });
@@ -938,14 +1121,10 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       where: { id: batchId },
       data: {
         status: 'IN_REVIEW',
-        parserName: 'Poppler pdftotext + deterministic question pattern parser',
-        parserVersion,
-        ocrProvider: hasOcr ? 'Tesseract (eng+fra transcription only)' : null,
-        ocrVersion,
-        pagesTotal: pageCount,
-        questionsDetected: totalQuestions,
-        warningsCount,
-        completedAt: new Date(),
+        parserName: 'Poppler + document-level deterministic question parser',
+        parserVersion, ocrProvider: hasOcr ? 'Tesseract (eng+fra transcription only)' : null,
+        ocrVersion, pagesTotal: pageCount, questionsDetected: totalQuestions,
+        warningsCount, completedAt: new Date(),
       },
     });
     await this.refreshPackageStatus(batchId);
@@ -1005,6 +1184,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   private warningMessage(code: string): string {
     const messages: Record<string, string> = {
       NO_CHOICE_OPTIONS: 'No answer choices were identified in the source text.',
+      UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT: 'This interactive question layout is preserved as source text but is not yet supported by the current answer model; review it manually.',
       NO_SUPPLIED_ANSWER: 'No supplied answer key was identified in the source text.',
       ANSWER_KEY_NOT_IN_OPTIONS: 'The supplied answer key does not match an identified choice.',
       AMBIGUOUS_SUPPLIED_ANSWER: 'The supplied answer could not be matched unambiguously to choice labels.',
