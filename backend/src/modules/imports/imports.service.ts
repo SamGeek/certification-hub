@@ -470,7 +470,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         }
       }
       const staging = join(privateStorageRoot(), 'staging');
-      const stagedFiles = await fs.readdir(staging);
+      let stagedFiles: string[];
+      try {
+        stagedFiles = await fs.readdir(staging);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        stagedFiles = [];
+      }
       await Promise.all(stagedFiles
         .filter((filename) => deletion.batchIds.some((batchId) => filename.startsWith(`${batchId}-`)))
         .map((filename) => fs.rm(join(staging, filename), { force: true, recursive: true })));

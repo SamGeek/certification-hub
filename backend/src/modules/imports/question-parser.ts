@@ -9,7 +9,7 @@ export type ParsedQuestion = {
 };
 export type SourcePage = { pageNumber: number; text: string };
 
-const explicitQuestionStart = /^\s*(?:question|q)\s*[:.#-]?\s*#?\s*(\d{1,4})\b(?:\s*[).:\-–—]\s*|\s+|$)(.*)$/i;
+const explicitQuestionStart = /^\s*(?:question\s*(?:no\.?\s*)?|q)\s*[:.#-]?\s*#?\s*(\d{1,4})\b(?:\s*[).:\-–—]\s*|\s+|$)(.*)$/i;
 const numberedQuestionStart = /^\s*(\d{1,4})\s*[).:\-–—](?:\s+|$)(.*)$/;
 const optionLine = /^\s*(?:(?:option|choice)\s+)?(?:\(([A-Z1-9])\)|([A-Z1-9])\s*[).:-])(?:\s+|(?<=\)))(\S.*)$/i;
 const answerLine = /^\s*(?:(?:correct|suggested)\s+)?(?:answers?|answer\s+key|réponses?|reponses?)(?:\s+correct(?:e|es)?)?\s*(?:[:\-–—]\s*|\b(?:is|est)\s+)(.*)$/i;
@@ -61,7 +61,10 @@ function parseQuestionBody(lines: string[], sourcePageStart?: number, sourcePage
     ? answerText.match(/\b[A-Z1-9]\b/gi)?.map((item) => item.toUpperCase()) ?? []
     : [];
   if (!options.length) warnings.push('NO_CHOICE_OPTIONS');
-  if (/\b(?:HOTSPOT|DRAG\s+DROP|MATCHING|ORDERING)\b/i.test(questionText)) warnings.push('UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT');
+  const sourceText = [...prompt, ...options.flatMap((option) => [option.key, ...option.lines]), ...answers, ...explanation].join('\n');
+  if (/\b(?:HOT\s*SPOT|DRAG\s*(?:AND|&)?\s*DROP|MATCHING|ORDERING)\b/i.test(sourceText)) {
+    warnings.push('UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT');
+  }
   if (!answerText) warnings.push('NO_SUPPLIED_ANSWER');
   else if (!supplied.length) warnings.push('AMBIGUOUS_SUPPLIED_ANSWER');
   if (duplicateKeys) warnings.push('DUPLICATE_OPTION_LABEL');
@@ -83,24 +86,82 @@ function parseQuestionBody(lines: string[], sourcePageStart?: number, sourcePage
   };
 }
 
-/** Whole-document segmentation: question blocks remain open across PDF page boundaries. */
-export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
+function normalizedLine(line: string): string {
+  return line.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {
+  if (/^\s*(?:page|p\.?)\s*\d+(?:\s*(?:of|sur|\/)\s*\d+)?\s*$/i.test(line)) return true;
+  return isEdge && /^\s*\d{1,4}\s*$/.test(line) && Number(line.trim()) === pageNumber;
+}
+
+function documentLines(pages: SourcePage[]): Array<{ text: string; page: number }> {
+  const orderedPages = [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
+  const repeatedEdgeLines = new Set<string>();
+  const edgeOccurrences = new Map<string, Set<number>>();
+  for (const page of orderedPages) {
+    const pageLines = page.text.split(/\r?\n/);
+    const nonEmptyIndexes = pageLines.flatMap((line, index) => line.trim() ? [index] : []);
+    const edgeIndexes = [...nonEmptyIndexes.slice(0, 2), ...nonEmptyIndexes.slice(-2)];
+    for (const index of new Set(edgeIndexes)) {
+      const line = pageLines[index].trim();
+      if (line.length > 120) continue;
+      const key = normalizedLine(line);
+      if (!key) continue;
+      const pageNumbers = edgeOccurrences.get(key) ?? new Set<number>();
+      pageNumbers.add(page.pageNumber);
+      edgeOccurrences.set(key, pageNumbers);
+    }
+  }
+  for (const [line, pageNumbers] of edgeOccurrences) {
+    if (pageNumbers.size > 1) repeatedEdgeLines.add(line);
+  }
+
   const lines: Array<{ text: string; page: number }> = [];
-  for (const page of [...pages].sort((a, b) => a.pageNumber - b.pageNumber)) {
-    for (const text of page.text.split(/\r?\n/)) lines.push({ text, page: page.pageNumber });
+  for (const page of orderedPages) {
+    const pageLines = page.text.split(/\r?\n/);
+    const nonEmptyIndexes = pageLines.flatMap((line, index) => line.trim() ? [index] : []);
+    const edgeIndexes = new Set([...nonEmptyIndexes.slice(0, 2), ...nonEmptyIndexes.slice(-2)]);
+    for (let index = 0; index < pageLines.length; index += 1) {
+      const text = pageLines[index];
+      if (repeatedEdgeLines.has(normalizedLine(text))
+        || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))) continue;
+      lines.push({ text, page: page.pageNumber });
+    }
     lines.push({ text: '', page: page.pageNumber });
   }
+  return lines;
+}
+
+function isNumberedQuestionBoundary(
+  lines: Array<{ text: string; page: number }>,
+  previousStart: number,
+  candidateIndex: number,
+): boolean {
+  const previousLines = lines.slice(previousStart, candidateIndex).map(({ text }) => text);
+  if (previousLines.some((line) => answerLine.test(line) || explanationLine.test(line))) return true;
+  return previousLines.some((line) => {
+    const option = line.match(optionLine);
+    const key = (option?.[1] ?? option?.[2])?.toUpperCase();
+    return Boolean(key && /^[A-Z]$/.test(key));
+  });
+}
+
+/** Whole-document segmentation: question blocks remain open across PDF page boundaries. */
+export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
+  const lines = documentLines(pages);
   const starts: number[] = [];
   for (let i = 0; i < lines.length; i += 1) {
-    if (explicitQuestionStart.test(lines[i].text)) starts.push(i);
-  }
-  // Conservative fallback for documents that use only "1.", "2)" style headings.
-  if (!starts.length) {
-    for (let i = 0; i < lines.length; i += 1) {
-      if (numberedQuestionStart.test(lines[i].text)) starts.push(i);
+    if (explicitQuestionStart.test(lines[i].text)) {
+      starts.push(i);
+    } else if (numberedQuestionStart.test(lines[i].text)) {
+      const previousStart = starts.at(-1);
+      if (previousStart === undefined || isNumberedQuestionBoundary(lines, previousStart, i)) starts.push(i);
     }
   }
   const result: ParsedQuestion[] = [];
+  const hasLeadingUnparsedText = starts.length > 0
+    && lines.slice(0, starts[0]).some((line) => line.text.trim());
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i], end = starts[i + 1] ?? lines.length;
     const header = lines[start].text.match(explicitQuestionStart) ?? lines[start].text.match(numberedQuestionStart);
@@ -110,6 +171,7 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
     const parsed = parseQuestionBody(body, meaningful[0]?.page, meaningful[meaningful.length - 1]?.page);
     if (parsed) result.push(parsed);
   }
+  if (hasLeadingUnparsedText && result.length) result[0].warnings.push('UNPARSED_SOURCE_TEXT');
   return result;
 }
 

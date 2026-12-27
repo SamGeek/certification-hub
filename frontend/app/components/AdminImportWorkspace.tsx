@@ -266,13 +266,14 @@ export function AdminImportWorkspace() {
     setError("");
     try {
       await deleteImportGroup(group.id);
+      setGroups((current) => current.filter((item) => item.id !== group.id));
       if (selectedGroupId === group.id) {
         setSelectedGroupId("");
         setBatch(null);
         setQuestions([]);
       }
-      await refreshGroups();
       setNotice("Le lot et ses fichiers privés ont été supprimés.");
+      await refreshGroups().catch(() => undefined);
     } catch (cause) {
       setError(cause instanceof Error
         ? `Suppression refusée ou incomplète : ${cause.message}`

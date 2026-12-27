@@ -137,19 +137,78 @@ describe('parsePageQuestions', () => {
 
 
 describe('parseDocumentQuestions', () => {
+  it('keeps mixed question headings distinct without splitting numeric answer choices', () => {
+    const questions = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question No. 7 — Quel nombre est correct ?',
+        '1) Première réponse',
+        '2) Deuxième réponse',
+        'Réponse : 2',
+        '8) Which choice is supplied?',
+        'A. Exact source label',
+        'B. Another source label',
+        'Answer: A',
+        'Q. 9: Which statement follows?',
+        '(A) First',
+        '(B) Second',
+        'Correct answer: B',
+      ].join('\n'),
+    }]);
+
+    expect(questions).toHaveLength(3);
+    expect(questions.map((question) => question.questionText)).toEqual([
+      'Quel nombre est correct ?',
+      'Which choice is supplied?',
+      'Which statement follows?',
+    ]);
+    expect(questions[0].answerOptions).toEqual([
+      { optionKey: '1', optionText: 'Première réponse', isCorrect: false },
+      { optionKey: '2', optionText: 'Deuxième réponse', isCorrect: true },
+    ]);
+    expect(questions[1].answerOptions[0].isCorrect).toBe(true);
+    expect(questions[2].answerOptions[1].isCorrect).toBe(true);
+  });
+
+  it('recognizes numbered question headings while keeping numbered choices in their question', () => {
+    const questions = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        '1. Which value is exact?',
+        '1) First supplied value',
+        '2) Second supplied value',
+        'Answer: 2',
+        '2. Quel choix correspond au texte ?',
+        'A. Première option',
+        'B. Deuxième option',
+        'Réponse correcte : B',
+      ].join('\n'),
+    }]);
+
+    expect(questions).toHaveLength(2);
+    expect(questions[0].questionText).toBe('Which value is exact?');
+    expect(questions[0].answerOptions).toEqual([
+      { optionKey: '1', optionText: 'First supplied value', isCorrect: false },
+      { optionKey: '2', optionText: 'Second supplied value', isCorrect: true },
+    ]);
+    expect(questions[1].questionText).toBe('Quel choix correspond au texte ?');
+    expect(questions[1].answerOptions[1].isCorrect).toBe(true);
+  });
+
   it('recognizes Question: N headers and keeps a question together across PDF pages', () => {
     const questions = parseDocumentQuestions([
       { pageNumber: 4, text: [
         'Question: 7 CertyIQ',
         'Which hook runs after a failed execution?',
         'A. postToolUse',
+      ].join('\n') },
+      { pageNumber: 5, text: [
+        'handles post-tool execution.',
         'B. sessionEnd',
         'C. errorOccurred',
         'D. agentStop',
         'Answer: C',
         'Explanation: The hook receives failure context.',
-      ].join('\n') },
-      { pageNumber: 5, text: [
         'The supplied explanation continues on this page.',
         'Question: 8 CertyIQ',
         'What should you do before a complex refactor?',
@@ -165,6 +224,12 @@ describe('parseDocumentQuestions', () => {
       sourcePageStart: 4,
       sourcePageEnd: 5,
       explanationText: 'The hook receives failure context.\nThe supplied explanation continues on this page.',
+      answerOptions: [
+        { optionKey: 'A', optionText: 'postToolUse\nhandles post-tool execution.', isCorrect: false },
+        { optionKey: 'B', optionText: 'sessionEnd', isCorrect: false },
+        { optionKey: 'C', optionText: 'errorOccurred', isCorrect: true },
+        { optionKey: 'D', optionText: 'agentStop', isCorrect: false },
+      ],
     });
     expect(questions[0].answerOptions.find((option) => option.optionKey === 'C')?.isCorrect).toBe(true);
     expect(questions[1]).toMatchObject({
@@ -197,5 +262,86 @@ describe('parseDocumentQuestions', () => {
     expect(second.questionText).toBe('What is plan mode?');
     expect(second.explanationText).toBeNull();
     expect(second.answerOptions[0].isCorrect).toBe(true);
+  });
+
+  it('ignores repeated page furniture and page counters but flags unparsed introductory text', () => {
+    const questions = parseDocumentQuestions([
+      {
+        pageNumber: 1,
+        text: [
+          'CERTIFICATION PRACTICE EXAM',
+          'Sample contents supplied by the source.',
+          'Question 1: Is the supplied statement true?',
+          'A. Yes',
+          'B. No',
+          'Answer: A',
+          'Explanation: The supplied reason starts here.',
+          'Page 1 of 2',
+        ].join('\n'),
+      },
+      {
+        pageNumber: 2,
+        text: [
+          'CERTIFICATION PRACTICE EXAM',
+          'The supplied explanation continues.',
+          'Question 2: Is the next supplied statement true?',
+          'A. Yes',
+          'B. No',
+          'Answer: B',
+          'Page 2 of 2',
+        ].join('\n'),
+      },
+    ]);
+
+    expect(questions).toHaveLength(2);
+    expect(questions[0].questionText).toBe('Is the supplied statement true?');
+    expect(questions[0].explanationText).toBe('The supplied reason starts here.\nThe supplied explanation continues.');
+    expect(questions[0].sourcePageEnd).toBe(2);
+    expect(questions[0].warnings).toContain('UNPARSED_SOURCE_TEXT');
+    expect(questions.every((question) => !question.questionText.includes('CERTIFICATION PRACTICE EXAM'))).toBe(true);
+    expect(questions.every((question) => !question.explanationText?.includes('Page '))).toBe(true);
+  });
+
+  it('preserves unsupported interactive source wording and flags it for manual review', () => {
+    const [question] = parseDocumentQuestions([{
+      pageNumber: 3,
+      text: [
+        'Question 12: Complete the hotspot task.',
+        'Select the marked region on the supplied image.',
+        'Answer: Refer to the image',
+      ].join('\n'),
+    }]);
+
+    expect(question.questionText).toBe('Complete the hotspot task.\nSelect the marked region on the supplied image.');
+    expect(question.warnings).toEqual(expect.arrayContaining([
+      'UNSUPPORTED_INTERACTIVE_QUESTION_FORMAT',
+      'NO_CHOICE_OPTIONS',
+      'AMBIGUOUS_SUPPLIED_ANSWER',
+    ]));
+    expect(question.answerOptions).toEqual([]);
+  });
+
+  it('flags missing or conflicting answers and retains multiline explanations', () => {
+    const [missingAnswer, conflictingAnswers] = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question 1: Which value is stated?',
+        'A. Source value',
+        'B. Other value',
+        'Explanation: The supplied explanation begins.',
+        'It continues on this line.',
+        'Question 2: Which option is stated?',
+        'A. First option',
+        'B. Second option',
+        'Correct answer: A',
+        'Answer: B',
+      ].join('\n'),
+    }]);
+
+    expect(missingAnswer.warnings).toContain('NO_SUPPLIED_ANSWER');
+    expect(missingAnswer.answerOptions.every((option) => !option.isCorrect)).toBe(true);
+    expect(missingAnswer.explanationText).toBe('The supplied explanation begins.\nIt continues on this line.');
+    expect(conflictingAnswers.warnings).toContain('MULTIPLE_ANSWER_MARKERS');
+    expect(conflictingAnswers.answerOptions.every((option) => !option.isCorrect)).toBe(true);
   });
 });
