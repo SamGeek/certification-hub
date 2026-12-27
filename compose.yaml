@@ -28,6 +28,9 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       CORS_ORIGINS: http://localhost:3001
+      AUTH_MAIL_DIR: /workspace/backend/.local-auth-mail
+      AUTH_MAIL_UID: ${LOCAL_UID:-1000}
+      AUTH_MAIL_GID: ${LOCAL_GID:-1000}
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/certification_hub?schema=public
       IMPORT_STORAGE_DIR: /data/private-imports
     ports:

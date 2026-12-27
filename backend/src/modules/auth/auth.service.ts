@@ -29,7 +29,69 @@ export class AuthService {
   }
 
   private async deliver(email: string, type: 'verify-email' | 'reset-password', token: string): Promise<void> {
-    try { await this.mailer.send(email, type, token); } catch { this.logger.warn('Account email delivery failed; check mail configuration and service health.'); }
+    await this.mailer.send(email, type, token);
+  }
+
+  private logDeliveryFailure(error: unknown, type: 'verify-email' | 'reset-password', email: string, token: string): void {
+    const details = error instanceof Error ? error : new Error('Unknown delivery error');
+    const code = typeof (error as { code?: unknown } | null)?.code === 'string'
+      ? (error as { code: string }).code
+      : '';
+    const knownCodes = new Set([
+      'EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'ENOTFOUND', 'ECONNREFUSED',
+      'EENVELOPE', 'EMESSAGE', 'EPIPE', 'EAI_AGAIN', 'EHOSTUNREACH', 'EACCES',
+      'ENOENT', 'EEXIST', 'ENOTDIR', 'EINVAL',
+    ]);
+    const knownErrorNames = new Set(['Error', 'TypeError', 'RangeError', 'URIError', 'SyntaxError']);
+    const category = knownCodes.has(code)
+      ? code
+      : knownErrorNames.has(details.name) ? details.name : 'DeliveryError';
+    let smtpUsername: string | undefined;
+    let smtpPassword: string | undefined;
+    try {
+      const smtp = process.env.SMTP_URL ? new URL(process.env.SMTP_URL) : undefined;
+      smtpUsername = smtp?.username;
+      smtpPassword = smtp?.password;
+    } catch {
+      smtpUsername = undefined;
+      smtpPassword = undefined;
+    }
+    const secrets = [
+      token,
+      email,
+      process.env.SMTP_URL,
+      process.env.SMTP_FROM,
+      smtpUsername,
+      smtpPassword,
+    ].filter((value): value is string => !!value && value.length >= 3);
+    const sanitize = (value: string) => {
+      let safe = value;
+      for (const secret of secrets) {
+        safe = safe.replaceAll(secret, '[redacted]');
+        let decoded = secret;
+        try {
+          decoded = decodeURIComponent(secret);
+        } catch {
+          decoded = secret;
+        }
+        if (decoded !== secret) safe = safe.replaceAll(decoded, '[redacted]');
+      }
+      return safe
+        .replace(/(?:https?|smtps?):\/\/[^\s"'<>]+/gi, '[redacted-url]')
+        .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]')
+        .replace(/\b(password|passwd|pass|token|authorization|username|user|credentials?)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
+        .replace(/[\r\n\t]+/g, ' ')
+        .slice(0, 1000);
+    };
+    const message = sanitize(details.message || 'No error message');
+    const stack = details.stack ? sanitize(details.stack) : undefined;
+    this.logger.error(JSON.stringify({ category, type, message, ...(stack ? { stack } : {}) }));
+  }
+
+  private queueDelivery(email: string, type: 'verify-email' | 'reset-password', token: string): void {
+    void this.deliver(email, type, token).catch((error: unknown) => {
+      this.logDeliveryFailure(error, type, email, token);
+    });
   }
 
   async register(dto: RegisterDto): Promise<typeof generic> {
@@ -40,7 +102,7 @@ export class AuthService {
         const user = await tx.user.create({ data: { email: dto.email, displayName: dto.displayName.trim(), passwordHash, roles: { create: { roleId: role.id } } } });
         return this.issue(tx, user.id, 'VERIFY_EMAIL');
       });
-      void this.deliver(dto.email, 'verify-email', token);
+      this.queueDelivery(dto.email, 'verify-email', token);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
     }
@@ -58,7 +120,7 @@ export class AuthService {
           : current?.status === 'ACTIVE' && !!current.emailVerifiedAt && !!current.passwordHash;
         return eligible ? this.issue(tx, user.id, type) : null;
       });
-      if (token) void this.deliver(email, type === 'VERIFY_EMAIL' ? 'verify-email' : 'reset-password', token);
+      if (token) this.queueDelivery(email, type === 'VERIFY_EMAIL' ? 'verify-email' : 'reset-password', token);
     }
     return generic;
   }

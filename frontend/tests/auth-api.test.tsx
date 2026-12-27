@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ResendVerificationForm, requestVerificationEmail } from "../app/components/AuthForms";
+import LoginPage from "../app/login/page";
 import { authRequest, AuthApiError } from "../lib/auth-api";
 
 async function withApi(fetchImplementation: typeof fetch, run: () => Promise<void>) {
@@ -68,4 +71,39 @@ test("registration and logout use fixed endpoints and logout sends the session C
     await authRequest("/api/auth/logout", {}, "session-csrf");
   });
   assert.equal(calls, 2);
+});
+
+test("login exposes the resend form with accessible email and loading controls", () => {
+  const page = LoginPage() as { props: { children: Array<{ type?: unknown }> } };
+  assert.ok(page.props.children.some((child) => child?.type === ResendVerificationForm));
+  const markup = renderToStaticMarkup(<ResendVerificationForm />);
+  assert.match(markup, /Renvoyer l’email de vérification/);
+  assert.match(markup, /type="email"/);
+  assert.match(markup, /aria-busy="false"/);
+});
+
+test("verification resend submits only the email and always shows a generic confirmation", async () => {
+  await withApi(async (url, options) => {
+    assert.equal(String(url), "https://api.example.test/api/auth/resend-verification");
+    assert.equal(options?.method, "POST");
+    assert.equal(new Headers(options?.headers).get("X-Requested-With"), "certification-hub");
+    assert.deepEqual(JSON.parse(String(options?.body)), { email: "pending@example.test" });
+    return Response.json({ message: "Different server response" });
+  }, async () => {
+    assert.equal(
+      await requestVerificationEmail("pending@example.test"),
+      "Si un compte peut recevoir un email de vérification, un message sera envoyé.",
+    );
+  });
+});
+
+test("verification resend surfaces request failures", async () => {
+  await withApi(async () => Response.json({ message: "Service unavailable" }, { status: 503 }), async () => {
+    await assert.rejects(requestVerificationEmail("user@example.test"), (error) => {
+      assert.ok(error instanceof AuthApiError);
+      assert.equal(error.status, 503);
+      assert.equal(error.message, "Service unavailable");
+      return true;
+    });
+  });
 });
