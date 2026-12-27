@@ -170,6 +170,16 @@ export type RecoverableCertification = {
   completePriceMinor: string | null; currency: string | null; availabilityMode: string;
 };
 
+export type CertificationUpdate = {
+  code: string; slug: string; name: string; description: string | null; level: string | null;
+  freeQuestionQuota: number; completePriceMinor?: string; currency?: string; availabilityMode: string;
+};
+
+export async function updateCertification(id: string, input: CertificationUpdate): Promise<void> {
+  if (!certificationIdPattern.test(id)) throw new AdminCertificationError("Identifiant de certification invalide.");
+  await request(`/api/certifications/${id}`, "PATCH", input);
+}
+
 export async function findCertificationBySlug(slug: string): Promise<RecoverableCertification> {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new AdminCertificationError("Slug invalide.");
   const value = await request(`/api/admin/certifications/by-slug/${encodeURIComponent(slug)}`);

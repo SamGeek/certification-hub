@@ -1,18 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  createImportPackage,
   getImportGroup,
   listImportCertifications,
   listImportGroups,
   listImportPackages,
   publishImportPackage,
+  proposeVersionLabel,
   retryImportGroup,
   saveImportReview,
   validateImportGroup,
-  validateImportFiles,
-  uploadImportFiles,
+  uploadToVersion,
 } from "../../lib/admin-imports";
 import type {
   AdminCertification,
@@ -72,6 +71,7 @@ export function AdminImportWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const uploading = useRef(false);
 
   const refreshGroups = useCallback(async () => {
     setGroups(await listImportGroups());
@@ -100,6 +100,7 @@ export function AdminImportWorkspace() {
     Promise.all([listImportCertifications(), listImportGroups()])
       .then(([records, batches]) => {
         if (!active) return;
+        setVersionLabel((current) => current || proposeVersionLabel());
         setCertifications(records);
         setGroups(batches);
         if (records[0]) setSelectedCertificationId(records[0].id);
@@ -153,36 +154,18 @@ export function AdminImportWorkspace() {
     return true;
   }), [filter, questions]);
 
-  async function handleCreatePackage(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const created = await createImportPackage({ certificationId: selectedCertificationId, versionLabel });
-      setPackages((current) => [created, ...current]);
-      setSelectedPackageId(created.id);
-      setVersionLabel("");
-      setNotice(`Version ${created.versionLabel} créée.`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Impossible de créer cette version.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedPackageId || selectedFiles.length < 1) return;
-    const fileError = validateImportFiles(selectedFiles);
-    if (fileError) {
-      setError(fileError);
-      return;
-    }
+    if (!selectedCertificationId || selectedFiles.length < 1 || uploading.current) return;
+    uploading.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const created = await uploadImportFiles(selectedPackageId, selectedFiles);
+      const created = await uploadToVersion(selectedCertificationId, selectedPackageId, versionLabel, selectedFiles, (version) => {
+        setPackages((current) => [version, ...current]);
+        setSelectedPackageId(version.id);
+      });
       setSelectedFiles([]);
       const input = event.currentTarget.querySelector<HTMLInputElement>('input[type="file"]');
       if (input) input.value = "";
@@ -192,6 +175,7 @@ export function AdminImportWorkspace() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "L’envoi des PDF a échoué.");
     } finally {
+      uploading.current = false;
       setBusy(false);
     }
   }
@@ -346,7 +330,10 @@ export function AdminImportWorkspace() {
           </label>
           <label>
             Version existante
-            <select value={selectedPackageId} onChange={(event) => setSelectedPackageId(event.target.value)}>
+            <select value={selectedPackageId} onChange={(event) => {
+              if (!event.target.value) setVersionLabel(proposeVersionLabel());
+              setSelectedPackageId(event.target.value);
+            }}>
               <option value="">Choisir ou créer une version</option>
               {packages.filter((item) => ["DRAFT", "IMPORTING", "IN_REVIEW"].includes(item.status)).map((item) => (
                 <option key={item.id} value={item.id}>{item.versionLabel} · {statusLabel(item.status)}</option>
@@ -354,21 +341,17 @@ export function AdminImportWorkspace() {
             </select>
           </label>
         </div>
-        <form className="inline-form" onSubmit={handleCreatePackage}>
-          <label>
-            Créer une version
+        <form className="upload-form" onSubmit={handleUpload}>
+          {!selectedPackageId && <label>
+            Identifiant de la nouvelle version
             <input
               value={versionLabel}
               onChange={(event) => setVersionLabel(event.target.value)}
-              placeholder="ex. 2026.1"
               maxLength={40}
               required
-              disabled={!selectedCertificationId || busy}
+              disabled={busy}
             />
-          </label>
-          <button type="submit" disabled={!selectedCertificationId || busy}>Créer</button>
-        </form>
-        <form className="upload-form" onSubmit={handleUpload}>
+          </label>}
           <label>
             Fichiers PDF (1 à 5; 50 Mio et 1 000 pages maximum par fichier)
             <input
@@ -376,10 +359,10 @@ export function AdminImportWorkspace() {
               accept="application/pdf,.pdf"
               multiple
               onChange={(event) => setSelectedFiles(Array.from(event.target.files ?? []))}
-              disabled={!selectedPackageId || busy}
+              disabled={busy}
             />
           </label>
-          <button type="submit" disabled={!selectedPackageId || selectedFiles.length === 0 || busy}>
+          <button type="submit" disabled={!selectedCertificationId || (!selectedPackageId && !versionLabel.trim()) || selectedFiles.length === 0 || busy}>
             {busy ? "Veuillez patienter…" : "Envoyer et traiter"}
           </button>
         </form>

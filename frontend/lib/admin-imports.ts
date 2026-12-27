@@ -104,6 +104,39 @@ export class ImportApiError extends Error {
   }
 }
 
+export function proposeVersionLabel(date = new Date()): string {
+  return date.toISOString().replace(/[-:]/g, "").replace(".", "-");
+}
+
+export async function uploadToVersion(
+  certificationId: string,
+  packageId: string,
+  versionLabel: string,
+  files: File[],
+  onCreated: (created: AdminPackage) => void,
+) {
+  const fileError = validateImportFiles(files);
+  if (fileError) throw new ImportApiError(fileError, 400);
+  if (!certificationId) throw new ImportApiError("Choisissez une certification.", 400);
+  if (!packageId) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(versionLabel)) {
+      throw new ImportApiError("Identifiant de version invalide (1 à 40 caractères : lettres, chiffres, point, tiret ou souligné).", 400);
+    }
+    let created: AdminPackage;
+    try {
+      created = await createImportPackage({ certificationId, versionLabel });
+    } catch (cause) {
+      if (cause instanceof ImportApiError && cause.status === 409) {
+        throw new ImportApiError("Cet identifiant de version existe déjà pour cette certification. Choisissez une autre version ou modifiez l’identifiant.", 409);
+      }
+      throw cause;
+    }
+    onCreated(created);
+    packageId = created.id;
+  }
+  return uploadImportFiles(packageId, files);
+}
+
 export function validateImportFiles(files: File[]): string | null {
   if (files.length < 1 || files.length > 5) return "Sélectionnez entre 1 et 5 fichiers PDF.";
   if (files.some((file) => !file.name.toLowerCase().endsWith(".pdf") || file.type !== "application/pdf")) {

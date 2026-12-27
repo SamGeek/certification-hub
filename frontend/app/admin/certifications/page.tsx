@@ -38,6 +38,7 @@ export default async function AdminCertificationsPage() {
             {certifications.map((certification) => (
               <li key={certification.id}>
                 <Link href={`/certifications/${encodeURIComponent(certification.slug)}`}>{certification.name} ({certification.code})</Link>
+                {" · "}<Link href={`/admin/certifications/${encodeURIComponent(certification.slug)}/edit`}>Modifier</Link>
               </li>
             ))}
           </ul>
