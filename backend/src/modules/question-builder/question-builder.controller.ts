@@ -1,9 +1,9 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { spawn } from 'node:child_process';
 import { AuthenticatedRequest, CsrfGuard, Roles, RolesGuard, SessionAuthGuard } from '../auth/authz';
 import { BuilderQuestionDto, CreateBuilderPackageDto, ReorderBuilderQuestionsDto } from './dto/question-builder.dto';
+import { recognizeQuestionImage } from './image-ocr';
 import { QuestionBuilderService } from './question-builder.service';
 
 function actorId(request: AuthenticatedRequest): string {
@@ -73,17 +73,13 @@ export class QuestionBuilderController {
   @Post('extract-image')
   @UseInterceptors(FileInterceptor('image', { storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
   async extractImage(@UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined) {
-    if (!file || !/^image\/(png|jpeg|webp)$/.test(file.mimetype)) throw new BadRequestException('A PNG, JPEG or WebP image is required');
-    const text = await new Promise<string>((resolve, reject) => {
-      const process = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng'], { windowsHide: true });
-      let stdout = '';
-      let stderr = '';
-      process.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
-      process.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-      process.on('error', () => reject(new BadRequestException('OCR is unavailable')));
-      process.on('close', (code) => code === 0 ? resolve(stdout) : reject(new BadRequestException(stderr.trim() || 'OCR could not process the image')));
-      process.stdin.end(file.buffer);
-    });
-    return this.builder.extractText(text);
+    if (!file) throw new BadRequestException('A PNG, JPEG or WebP image is required');
+    try {
+      if (!/^image\/(png|jpeg|webp)$/.test(file.mimetype)) throw new BadRequestException('A PNG, JPEG or WebP image is required');
+      const text = await recognizeQuestionImage(file.buffer);
+      return this.builder.extractText(text);
+    } finally {
+      file.buffer.fill(0);
+    }
   }
 }

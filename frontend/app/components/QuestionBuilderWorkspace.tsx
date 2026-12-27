@@ -95,12 +95,12 @@ export function QuestionBuilderWorkspace() {
   function applyExtracted(extracted: ExtractedQuestion) {
     setQuestionText(extracted.questionText);
     setOptions(extracted.answerOptions.length
-      ? extracted.answerOptions.map((option, index) => ({
-          optionKey: option.optionKey || String.fromCharCode(65 + index),
+      ? extracted.answerOptions.map((option) => ({
+          optionKey: option.optionKey,
           optionText: option.optionText,
           isCorrect: option.isCorrect,
         }))
-      : emptyOptions());
+      : []);
     setExplanationText(extracted.explanationText ?? "");
     setNotice(extracted.uncertain ? "Extraction incertaine : corrigez tous les champs avant validation." : "Extrait dans les champs éditables.");
   }

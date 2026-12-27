@@ -9,7 +9,7 @@ export class QuestionBuilderService {
 
   listCertifications() {
     return this.prisma.certification.findMany({
-      where: { status: 'PUBLISHED' },
+      where: { status: { not: 'ARCHIVED' } },
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, status: true, provider: { select: { name: true } } },
     });
@@ -17,15 +17,19 @@ export class QuestionBuilderService {
 
   listPackages(certificationId: string) {
     return this.prisma.contentPackage.findMany({
-      where: { certificationId, status: { in: ['DRAFT', 'IMPORTING', 'IN_REVIEW'] } },
+      where: {
+        certificationId,
+        status: { in: ['DRAFT', 'IMPORTING', 'IN_REVIEW', 'APPROVED'] },
+        documents: { none: {} },
+      },
       orderBy: { createdAt: 'desc' },
       select: { id: true, versionLabel: true, status: true, createdAt: true, _count: { select: { documents: true, questions: true } } },
     });
   }
 
   async createPackage(certificationId: string, versionLabel: string, actorId: string) {
-    const certification = await this.prisma.certification.findUnique({ where: { id: certificationId }, select: { id: true } });
-    if (!certification) throw new NotFoundException('Certification not found');
+    const certification = await this.prisma.certification.findUnique({ where: { id: certificationId }, select: { id: true, status: true } });
+    if (!certification || certification.status === 'ARCHIVED') throw new NotFoundException('Certification not found');
     try {
       return await this.prisma.contentPackage.create({
         data: { certificationId, versionLabel, status: PackageStatus.DRAFT, createdById: actorId },
@@ -78,26 +82,37 @@ export class QuestionBuilderService {
     if (!answerOptions.some((option) => option.isCorrect)) throw new BadRequestException('At least one answer choice must be correct');
   }
 
-  private async writablePackage(packageId: string) {
-    const contentPackage = await this.prisma.contentPackage.findUnique({
+  private async writablePackage(
+    packageId: string,
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const contentPackage = await client.contentPackage.findUnique({
       where: { id: packageId },
       select: { id: true, status: true },
     });
     if (!contentPackage) throw new NotFoundException('Content package not found');
-    if (contentPackage.status === 'PUBLISHED' || contentPackage.status === 'SUPERSEDED') {
-      throw new ConflictException('Published packages cannot be edited');
+    const [documentCount, importCount] = await Promise.all([
+      client.sourceDocument.count({ where: { contentPackageId: packageId } }),
+      client.importBatch.count({ where: { contentPackageId: packageId } }),
+    ]);
+    if (documentCount || importCount) {
+      throw new ConflictException('Import packages must be managed through Bulk Import');
+    }
+    if (!['DRAFT', 'IMPORTING', 'IN_REVIEW'].includes(contentPackage.status)) {
+      throw new ConflictException('Only draft or in-review packages can be edited');
     }
     return contentPackage;
   }
 
   async addQuestion(packageId: string, input: { questionText: string; answerOptions: Array<{ optionKey?: string | null; optionText: string; isCorrect: boolean }>; explanationText?: string | null }) {
-    await this.writablePackage(packageId);
     this.assertValidQuestion(input.questionText, input.answerOptions);
-    const maxOrder = await this.prisma.dumpQuestion.aggregate({
-      where: { contentPackageId: packageId },
-      _max: { displayOrder: true },
-    });
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      await this.writablePackage(packageId, tx);
+      const maxOrder = await tx.dumpQuestion.aggregate({
+        where: { contentPackageId: packageId },
+        _max: { displayOrder: true },
+      });
       const question = await tx.dumpQuestion.create({
         data: {
           contentPackageId: packageId,
@@ -126,11 +141,12 @@ export class QuestionBuilderService {
   }
 
   async updateQuestion(packageId: string, questionId: string, input: { questionText: string; answerOptions: Array<{ optionKey?: string | null; optionText: string; isCorrect: boolean }>; explanationText?: string | null }) {
-    await this.writablePackage(packageId);
     this.assertValidQuestion(input.questionText, input.answerOptions);
-    const question = await this.prisma.dumpQuestion.findFirst({ where: { id: questionId, contentPackageId: packageId }, select: { id: true } });
-    if (!question) throw new NotFoundException('Question not found');
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      await this.writablePackage(packageId, tx);
+      const question = await tx.dumpQuestion.findFirst({ where: { id: questionId, contentPackageId: packageId }, select: { id: true } });
+      if (!question) throw new NotFoundException('Question not found');
       await tx.dumpQuestion.update({
         where: { id: questionId },
         data: {
@@ -167,64 +183,111 @@ export class QuestionBuilderService {
   }
 
   async deleteQuestion(packageId: string, questionId: string) {
-    await this.writablePackage(packageId);
-    const question = await this.prisma.dumpQuestion.findFirst({ where: { id: questionId, contentPackageId: packageId }, select: { id: true } });
-    if (!question) throw new NotFoundException('Question not found');
-    await this.prisma.dumpQuestion.delete({ where: { id: questionId } });
-    await this.normalizeOrder(packageId);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      await this.writablePackage(packageId, tx);
+      const question = await tx.dumpQuestion.findFirst({ where: { id: questionId, contentPackageId: packageId }, select: { id: true } });
+      if (!question) throw new NotFoundException('Question not found');
+      await tx.dumpQuestion.delete({ where: { id: questionId } });
+      await this.normalizeOrder(tx, packageId);
+    });
+    return { status: 'DELETED' };
   }
 
   async reorder(packageId: string, questionIds: string[]) {
-    await this.writablePackage(packageId);
-    const questions = await this.prisma.dumpQuestion.findMany({ where: { contentPackageId: packageId }, select: { id: true } });
-    if (questionIds.length !== questions.length || new Set(questionIds).size !== questionIds.length
-      || questions.some((question) => !questionIds.includes(question.id))) {
-      throw new BadRequestException('The reorder list must contain every question exactly once');
-    }
-    await this.prisma.$transaction(questionIds.map((id, displayOrder) =>
-      this.prisma.dumpQuestion.update({ where: { id }, data: { displayOrder } }),
-    ));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      await this.writablePackage(packageId, tx);
+      const questions = await tx.dumpQuestion.findMany({ where: { contentPackageId: packageId }, select: { id: true, displayOrder: true } });
+      if (questionIds.length !== questions.length || new Set(questionIds).size !== questionIds.length
+        || questions.some((question) => !questionIds.includes(question.id))) {
+        throw new BadRequestException('The reorder list must contain every question exactly once');
+      }
+      if (!questions.length) return;
+      const offset = Math.max(...questions.map((question) => question.displayOrder)) + questions.length + 1;
+      await tx.dumpQuestion.updateMany({
+        where: { contentPackageId: packageId },
+        data: { displayOrder: { increment: offset } },
+      });
+      for (const [displayOrder, id] of questionIds.entries()) {
+        await tx.dumpQuestion.update({ where: { id }, data: { displayOrder } });
+      }
+    });
+    return { status: 'UPDATED' };
   }
 
   async validatePackage(packageId: string, actorId: string) {
-    const contentPackage = await this.writablePackage(packageId);
-    const questions = await this.prisma.dumpQuestion.findMany({
-      where: { contentPackageId: packageId },
-      include: { answerOptions: true },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      const contentPackage = await tx.contentPackage.findUnique({
+        where: { id: packageId },
+        select: { id: true, status: true },
+      });
+      if (!contentPackage) throw new NotFoundException('Content package not found');
+      if (!['DRAFT', 'IMPORTING', 'IN_REVIEW'].includes(contentPackage.status)) {
+        throw new ConflictException('Only draft or in-review packages can be validated');
+      }
+      const [importCount, documentCount] = await Promise.all([
+        tx.importBatch.count({ where: { contentPackageId: packageId } }),
+        tx.sourceDocument.count({ where: { contentPackageId: packageId } }),
+      ]);
+      if (importCount || documentCount) throw new ConflictException('Import packages must be validated through Bulk Import');
+      const questions = await tx.dumpQuestion.findMany({
+        where: { contentPackageId: packageId },
+        include: { answerOptions: true },
+      });
+      if (!questions.length) throw new ConflictException('Add at least one question before validation');
+      if (questions.some((question) => question.reviewStatus !== ReviewStatus.APPROVED)) {
+        throw new ConflictException('Every question must be validated');
+      }
+      if (questions.some((question) => !question.questionText.trim()
+        || question.answerOptions.length < 2
+        || question.answerOptions.some((option) => !option.optionText.trim())
+        || !question.answerOptions.some((option) => option.isCorrect))) {
+        throw new ConflictException('Validated questions need text, at least two choices, and a correct answer');
+      }
+      await tx.contentPackage.update({
+        where: { id: contentPackage.id },
+        data: { status: PackageStatus.APPROVED, approvedAt: new Date(), approvedById: actorId },
+      });
     });
-    if (!questions.length) throw new ConflictException('Add at least one question before validation');
-    if (questions.some((question) => question.reviewStatus !== ReviewStatus.APPROVED)) {
-      throw new ConflictException('Every question must be validated');
-    }
-    if (questions.some((question) => !question.questionText.trim()
-      || question.answerOptions.length < 2
-      || question.answerOptions.some((option) => !option.optionText.trim())
-      || !question.answerOptions.some((option) => option.isCorrect))) {
-      throw new ConflictException('Validated questions need text, at least two choices, and a correct answer');
-    }
-    await this.prisma.contentPackage.update({
-      where: { id: contentPackage.id },
-      data: { status: PackageStatus.APPROVED, approvedAt: new Date(), approvedById: actorId },
-    });
+    return this.getPackage(packageId);
   }
 
   async publishPackage(packageId: string, actorId: string) {
-    const contentPackage = await this.prisma.contentPackage.findUnique({
-      where: { id: packageId },
-      include: { questions: { select: { id: true, reviewStatus: true } } },
-    });
-    if (!contentPackage) throw new NotFoundException('Content package not found');
-    if (contentPackage.status !== PackageStatus.APPROVED
-      || !contentPackage.questions.length
-      || contentPackage.questions.some((question) => question.reviewStatus !== ReviewStatus.APPROVED)) {
-      throw new ConflictException('Validate the complete questionnaire before publication');
-    }
     await this.prisma.$transaction(async (tx) => {
-      const now = new Date();
+      const contentPackage = await tx.contentPackage.findUnique({
+        where: { id: packageId },
+        select: { id: true, certificationId: true, status: true },
+      });
+      if (!contentPackage) throw new NotFoundException('Content package not found');
       await tx.$queryRaw`SELECT id FROM certifications WHERE id = ${contentPackage.certificationId}::uuid FOR UPDATE`;
+      const currentPackage = await tx.contentPackage.findUnique({
+        where: { id: packageId },
+        include: { questions: { include: { answerOptions: true } } },
+      });
+      if (!currentPackage) throw new NotFoundException('Content package not found');
+      const [importCount, documentCount] = await Promise.all([
+        tx.importBatch.count({ where: { contentPackageId: packageId } }),
+        tx.sourceDocument.count({ where: { contentPackageId: packageId } }),
+      ]);
+      if (importCount || documentCount) throw new ConflictException('Import packages must be published through Bulk Import');
+      if (currentPackage.status !== PackageStatus.APPROVED
+        || !currentPackage.questions.length
+        || currentPackage.questions.some((question) => question.reviewStatus !== ReviewStatus.APPROVED
+          || !question.questionText.trim()
+          || question.answerOptions.length < 2
+          || question.answerOptions.some((option) => !option.optionText.trim())
+          || !question.answerOptions.some((option) => option.isCorrect))) {
+        throw new ConflictException('Validate the complete questionnaire before publication');
+      }
+      const now = new Date();
       await tx.contentPackage.updateMany({
-        where: { certificationId: contentPackage.certificationId, status: PackageStatus.PUBLISHED, id: { not: packageId } },
+        where: { certificationId: currentPackage.certificationId, status: PackageStatus.PUBLISHED, id: { not: packageId } },
         data: { status: PackageStatus.SUPERSEDED },
+      });
+      await tx.freeQuestionSelection.deleteMany({
+        where: { certificationId: currentPackage.certificationId, contentPackageId: { not: packageId } },
       });
       await tx.dumpQuestion.updateMany({
         where: { contentPackageId: packageId },
@@ -239,10 +302,11 @@ export class QuestionBuilderService {
         data: { status: PackageStatus.PUBLISHED, publishedAt: now, publishedById: actorId },
       });
       await tx.certification.update({
-        where: { id: contentPackage.certificationId },
+        where: { id: currentPackage.certificationId },
         data: { status: 'PUBLISHED', publishedAt: now },
       });
     });
+    return { id: packageId, status: PackageStatus.PUBLISHED };
   }
 
   extractText(text: string) {
@@ -260,18 +324,20 @@ export class QuestionBuilderService {
         isCorrect: option.isCorrect ?? false,
       })),
       explanationText: first.explanationText ?? null,
-      uncertain: parsed.length !== 1,
+      uncertain: parsed.length !== 1
+        || first.warnings.length > 0
+        || !first.answerOptions.some((option) => option.isCorrect),
     };
   }
 
-  private async normalizeOrder(packageId: string) {
-    const questions = await this.prisma.dumpQuestion.findMany({
+  private async normalizeOrder(tx: Prisma.TransactionClient, packageId: string) {
+    const questions = await tx.dumpQuestion.findMany({
       where: { contentPackageId: packageId },
       orderBy: { displayOrder: 'asc' },
       select: { id: true },
     });
-    await this.prisma.$transaction(questions.map((question, displayOrder) =>
-      this.prisma.dumpQuestion.update({ where: { id: question.id }, data: { displayOrder } }),
-    ));
+    for (const [displayOrder, question] of questions.entries()) {
+      await tx.dumpQuestion.update({ where: { id: question.id }, data: { displayOrder } });
+    }
   }
 }
