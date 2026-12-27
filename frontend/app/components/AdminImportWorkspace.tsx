@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  deleteImportGroup,
   getImportGroup,
   listImportCertifications,
   listImportGroups,
@@ -258,6 +259,30 @@ export function AdminImportWorkspace() {
     }
   }
 
+  async function handleDelete(group: ImportGroupSummary) {
+    const action = group.deletionPending ? "Reprendre le nettoyage" : "Supprimer définitivement";
+    if (!window.confirm(`${action} le lot de ${group.certification.name} · ${group.contentPackage.versionLabel} ? La suppression sera refusée si des questions sont déjà publiées ou référencées.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deleteImportGroup(group.id);
+      if (selectedGroupId === group.id) {
+        setSelectedGroupId("");
+        setBatch(null);
+        setQuestions([]);
+      }
+      await refreshGroups();
+      setNotice("Le lot et ses fichiers privés ont été supprimés.");
+    } catch (cause) {
+      setError(cause instanceof Error
+        ? `Suppression refusée ou incomplète : ${cause.message}`
+        : "La suppression a échoué. Vous pouvez réessayer.");
+      await refreshGroups().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePublish() {
     if (!batch || !window.confirm("Publier cette version validée ? Elle remplacera la banque actuellement publiée.")) return;
     setBusy(true);
@@ -388,7 +413,7 @@ export function AdminImportWorkspace() {
                   <button className="batch-select" type="button" onClick={() => void openGroup(item.id)}>
                     <strong>{item.certification.name} · {item.contentPackage.versionLabel}</strong>
                     <span>{item.files.map((file) => file.filename).join(", ")}</span>
-                    <span>{statusLabel(item.status)} · {total} PDF · {item.files.reduce((sum, file) => sum + file.questionsDetected, 0)} questions</span>
+                    <span>{item.deletionPending ? "Nettoyage à reprendre" : statusLabel(item.status)} · {total} PDF · {item.files.reduce((sum, file) => sum + file.questionsDetected, 0)} questions</span>
                   </button>
                   {item.status === "FAILED" && (
                     <button className="button-secondary" type="button" disabled={busy} onClick={() => void handleRetry(item.id)}>Réessayer les échecs</button>
@@ -399,6 +424,9 @@ export function AdminImportWorkspace() {
                       {pageTotal ? `${pagesDone}/${pageTotal} pages` : `${finished}/${total} PDF`}
                     </span>
                   )}
+                  <button className="button-secondary" type="button" disabled={busy} onClick={() => void handleDelete(item)}>
+                    {item.deletionPending ? "Réessayer la suppression" : "Supprimer"}
+                  </button>
                 </li>
               );
             })}

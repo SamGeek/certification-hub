@@ -7,6 +7,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Delete,
   NestInterceptor,
   Post,
   Query,
@@ -110,6 +111,14 @@ export class ImportsController {
   @Get('batches/:batchId')
   getBatch(@Param('batchId', new ParseUUIDPipe()) batchId: string) {
     return this.imports.getImportGroup(batchId);
+  }
+
+  @Delete('batches/:batchId')
+  deleteBatch(
+    @Param('batchId', new ParseUUIDPipe()) batchId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.imports.deleteImportGroup(batchId, actorId(request));
   }
 
   @Post('batches/:batchId/retry')

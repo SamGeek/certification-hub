@@ -424,13 +424,14 @@ model ImportBatch {
 }
 
 model ImportGroup {
-  id               String         @id @default(uuid()) @db.Uuid
-  contentPackageId String         @map("content_package_id") @db.Uuid
-  createdById      String         @map("created_by") @db.Uuid
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  batches          ImportBatch[]
-  contentPackage   ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
-  creator          User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  id                  String         @id @default(uuid()) @db.Uuid
+  contentPackageId    String         @map("content_package_id") @db.Uuid
+  createdById         String         @map("created_by") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletionRequestedAt DateTime?      @map("deletion_requested_at") @db.Timestamptz(6)
+  batches             ImportBatch[]
+  contentPackage      ContentPackage @relation(fields: [contentPackageId], references: [id], onDelete: Cascade)
+  creator             User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@unique([id, contentPackageId])
   @@index([contentPackageId, createdAt])

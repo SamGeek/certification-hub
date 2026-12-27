@@ -73,6 +73,7 @@ export type ImportGroupSummary = {
   id: string;
   createdAt: string;
   status: string;
+  deletionPending?: boolean;
   certification: { id: string; code: string; name: string };
   contentPackage: { id: string; versionLabel: string; status: string };
   files: ImportFile[];
@@ -246,6 +247,10 @@ export function listImportGroups(): Promise<ImportGroupSummary[]> {
 
 export function getImportGroup(groupId: string): Promise<ImportGroupDetails> {
   return request(`/batches/${encodeURIComponent(groupId)}`);
+}
+
+export function deleteImportGroup(groupId: string): Promise<{ id: string; status: string }> {
+  return request(`/batches/${encodeURIComponent(groupId)}`, { method: "DELETE" });
 }
 
 export function retryImportGroup(groupId: string): Promise<{ id: string; status: string; queuedFiles: number }> {

@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
 import {
+  DELETE as adminProxyDelete,
   GET as adminProxyGet,
   POST as adminProxyPost,
 } from "../app/api/admin/imports/[...segments]/route";
 import {
   ImportApiError,
+  deleteImportGroup,
   listImportCertifications,
   proposeVersionLabel,
   uploadToVersion,
@@ -64,6 +66,53 @@ test("PDF upload limits allow 50 MiB and reject larger files or too many files",
   assert.equal(validateImportFiles([file(50 * 1024 * 1024)]), null);
   assert.match(validateImportFiles([file(50 * 1024 * 1024 + 1)])!, /50 Mio/);
   assert.match(validateImportFiles(Array.from({ length: 6 }, () => file(1)))!, /1 et 5/);
+});
+
+test("deleting an import group uses the session CSRF token and same-origin API", async () => {
+  await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "http://localhost:3000" }, async () => {
+    let calls = 0;
+    await withFetch(async (input, init) => {
+      calls += 1;
+      if (calls === 1) return Response.json({ csrfToken: "session-csrf" });
+      assert.equal(String(input), "/api/admin/imports/batches/group-1");
+      assert.equal(init?.method, "DELETE");
+      assert.equal(init?.credentials, "include");
+      assert.equal(new Headers(init?.headers).get("X-CSRF-Token"), "session-csrf");
+      return Response.json({ id: "group-1", status: "DELETED" });
+    }, async () => {
+      assert.deepEqual(await deleteImportGroup("group-1"), { id: "group-1", status: "DELETED" });
+      assert.equal(calls, 2);
+    });
+  });
+});
+
+test("same-origin import proxy forwards DELETE and CSRF to the local backend", async () => {
+  await withEnvironment({
+    NODE_ENV: "development",
+    ADMIN_API_BASE_URL: "http://127.0.0.1:3000",
+  }, async () => {
+    await withFetch(async (input, init) => {
+      assert.equal(String(input), "http://127.0.0.1:3000/api/admin/imports/batches/group-1");
+      assert.equal(init?.method, "DELETE");
+      assert.equal(new Headers(init?.headers).get("cookie"), "ch_session=session-cookie");
+      assert.equal(new Headers(init?.headers).get("x-csrf-token"), "session-csrf");
+      assert.equal(new Headers(init?.headers).get("x-requested-with"), "certification-hub");
+      return Response.json({ id: "group-1", status: "DELETED" });
+    }, async () => {
+      const request = new NextRequest("http://localhost:3001/api/admin/imports/batches/group-1", {
+        method: "DELETE",
+        headers: {
+          host: "localhost:3001",
+          cookie: "ch_session=session-cookie",
+          "x-csrf-token": "session-csrf",
+          origin: "http://localhost:3001",
+        },
+      });
+      const response = await adminProxyDelete(request, { params: Promise.resolve({ segments: ["batches", "group-1"] }) });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { id: "group-1", status: "DELETED" });
+    });
+  });
 });
 
 async function withFetch(

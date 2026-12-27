@@ -46,6 +46,7 @@ describe('Backend authorization matrix (e2e)', () => {
     listImportGroups: jest.fn().mockResolvedValue([]),
     getImportGroup: jest.fn().mockResolvedValue({ id: 'batch' }),
     retryImportGroup: jest.fn().mockResolvedValue({ id: 'batch' }),
+    deleteImportGroup: jest.fn().mockResolvedValue({ id: 'batch', status: 'DELETED' }),
     reviewImportGroup: jest.fn().mockResolvedValue({ id: 'batch' }),
     validateImportGroup: jest.fn().mockResolvedValue({ id: 'batch' }),
     publishPackage: jest.fn().mockResolvedValue({ id: 'package' }),
@@ -141,7 +142,7 @@ describe('Backend authorization matrix (e2e)', () => {
   });
 
   const editorRoutes: Array<{
-    method: 'get' | 'post' | 'patch';
+    method: 'get' | 'post' | 'patch' | 'delete';
     path: string;
     body?: Record<string, unknown>;
     query?: string;
@@ -157,6 +158,7 @@ describe('Backend authorization matrix (e2e)', () => {
     { method: 'post', path: `/admin/imports/packages/${targetId}/files` },
     { method: 'get', path: '/admin/imports/batches' },
     { method: 'get', path: `/admin/imports/batches/${targetId}` },
+    { method: 'delete', path: `/admin/imports/batches/${targetId}` },
     { method: 'post', path: `/admin/imports/batches/${targetId}/retry` },
     { method: 'post', path: `/admin/imports/batches/${targetId}/review`, body: { questions: [] } },
     { method: 'post', path: `/admin/imports/batches/${targetId}/validate` },
@@ -212,5 +214,16 @@ describe('Backend authorization matrix (e2e)', () => {
     await api('delete', `/admin/users/${targetId}/roles/CONTENT_EDITOR`, 'ADMIN').expect(200);
     expect(roleAssignments.get(targetId)).not.toContain('CONTENT_EDITOR');
     await api('get', '/admin/imports/certifications', 'USER').expect(403);
+  });
+
+  it('rejects import-group deletion without a valid session-bound CSRF token', async () => {
+    const path = `/api/admin/imports/batches/${targetId}`;
+    await request(app.getHttpServer()).delete(path)
+      .set('Origin', 'http://localhost:3001')
+      .set('X-Requested-With', 'certification-hub')
+      .set('Cookie', `ch_session=${sessionIds.CONTENT_EDITOR}`)
+      .set('X-CSRF-Token', 'invalid-token')
+      .expect(401);
+    expect(imports.deleteImportGroup).not.toHaveBeenCalled();
   });
 });
