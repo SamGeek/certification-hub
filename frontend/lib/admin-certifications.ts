@@ -77,25 +77,12 @@ export class AdminCertificationError extends Error {
   }
 }
 
-function apiBase(): URL {
-  const value = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!value) throw new AdminCertificationError("L’URL de l’API n’est pas configurée.");
-  try {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
-    return url;
-  } catch {
-    throw new AdminCertificationError("L’URL de l’API est invalide.");
-  }
-}
-
 async function request(path: string, method = "GET", body?: unknown): Promise<unknown> {
-  const base = apiBase();
   const headers = new Headers();
   if (method !== "GET") {
     let session: Response;
     try {
-      session = await fetch(new URL("/api/auth/me", base.origin), { credentials: "include", cache: "no-store" });
+      session = await fetch("/api/gateway/auth/me", { credentials: "include", cache: "no-store" });
     } catch {
       throw new AdminCertificationError("Impossible de vérifier la session. Réessayez.", 0);
     }
@@ -110,7 +97,7 @@ async function request(path: string, method = "GET", body?: unknown): Promise<un
   }
   let response: Response;
   try {
-    response = await fetch(new URL(path, base.origin), {
+    response = await fetch(path.replace("/api/", "/api/gateway/"), {
       method, headers, credentials: "include", cache: "no-store",
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });

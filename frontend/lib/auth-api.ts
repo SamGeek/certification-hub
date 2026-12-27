@@ -22,25 +22,9 @@ export async function authRequest(
 ): Promise<{ message?: string; csrfToken?: string }> {
   if (!allowedPaths.has(path)) throw new AuthApiError("Endpoint d’authentification invalide.");
 
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!baseUrl) throw new AuthApiError("L’URL de l’API n’est pas configurée.");
-
-  let base: URL;
-  try {
-    base = new URL(baseUrl);
-  } catch {
-    throw new AuthApiError("L’URL de l’API est invalide.");
-  }
-  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
-    throw new AuthApiError("L’URL de l’API est invalide.");
-  }
-
-  const url = new URL(path, base.origin);
-  if (url.origin !== base.origin) throw new AuthApiError("Endpoint d’API invalide.");
-
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(path.replace("/api/", "/api/gateway/"), {
       method: "POST",
       credentials: "include",
       cache: "no-store",

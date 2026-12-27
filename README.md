@@ -200,11 +200,29 @@ expire after one hour. New links replace previous links of the same kind.
 
 All POSTs require an exact `Origin` in `CORS_ORIGINS` and the header
 `X-Requested-With: certification-hub`. Login returns `csrfToken` and sets
-HttpOnly, SameSite=Lax cookies scoped to `/api` (Secure except in
+HttpOnly, host-only, SameSite=Lax cookies scoped to `/` (Secure except in
 development). Send credentials on requests. Logout and protected admin
 mutations additionally require the `X-CSRF-Token` header; `/me` returns the
-CSRF token for a valid session after a page reload. Cookies require a same-site
-frontend and API; use HTTPS in production. `/me` returns effective `roles` and
+CSRF token for a valid session after a page reload. Browser authentication and
+authenticated certification requests use the frontend's same-origin gateway,
+which forwards requests to `API_SERVER_BASE_URL` (or `ADMIN_API_BASE_URL`).
+Set one of these server-side URLs to the actual backend; use HTTPS outside local
+development, and do not use loopback in production. Configure `CORS_ORIGINS`
+on the backend with the exact public frontend origin. The gateway preserves the
+backend's cookie attributes and the original Origin; it does not grant roles or
+replace backend session, RBAC, or CSRF checks. Use HTTPS in production.
+
+Previously login went directly to the API hostname, so its host-only cookies
+were not sent to frontend SSR or same-origin admin proxies when hostnames
+differed. This code path confirms the failure mechanism; deployed hostnames
+and cookie headers must still be checked to confirm a particular incident.
+Existing API-host cookies cannot be migrated by the frontend: users with those
+cookies must sign in once through the frontend after deployment. Because the
+backend sees the gateway as the client IP, configure a trusted edge rate limiter
+for authentication in production rather than trusting client-supplied
+forwarded IP headers.
+
+`/me` returns effective `roles` and
 `permissions`: all users get
 `account:read`, CONTENT_EDITOR gets `content:edit`, and ADMIN inherits that
 role and also gets `admin:access`. These describe identity, not a replacement

@@ -21,7 +21,7 @@ async function withApi(fetchImplementation: typeof fetch, run: () => Promise<voi
 
 test("login sends credentialed same-site request with the backend request marker", async () => {
   await withApi(async (url, options) => {
-    assert.equal(String(url), "https://api.example.test/api/auth/login");
+    assert.equal(String(url), "/api/gateway/auth/login");
     assert.equal(options?.method, "POST");
     assert.equal(options?.credentials, "include");
     assert.equal(options?.cache, "no-store");
@@ -89,10 +89,10 @@ test("registration and logout use fixed endpoints and logout sends the session C
     assert.equal(options?.credentials, "include");
     assert.equal(new Headers(options?.headers).get("X-Requested-With"), "certification-hub");
     if (calls === 1) {
-      assert.equal(String(url), "https://api.example.test/api/auth/register");
+      assert.equal(String(url), "/api/gateway/auth/register");
       return Response.json({ message: "If eligible, you will receive an email." });
     }
-    assert.equal(String(url), "https://api.example.test/api/auth/logout");
+    assert.equal(String(url), "/api/gateway/auth/logout");
     assert.equal(new Headers(options?.headers).get("X-CSRF-Token"), "session-csrf");
     return Response.json({ message: "Logged out" });
   }, async () => {
@@ -124,7 +124,7 @@ test("login links to the dedicated resend form with accessible email and loading
 
 test("verification resend submits only the email and always shows a generic confirmation", async () => {
   await withApi(async (url, options) => {
-    assert.equal(String(url), "https://api.example.test/api/auth/resend-verification");
+    assert.equal(String(url), "/api/gateway/auth/resend-verification");
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("X-Requested-With"), "certification-hub");
     assert.deepEqual(JSON.parse(String(options?.body)), { email: "pending@example.test" });

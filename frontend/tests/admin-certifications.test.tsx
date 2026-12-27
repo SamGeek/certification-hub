@@ -16,8 +16,8 @@ test("published metadata updates use the existing ID and do not change publicati
     freeQuestionQuota: 2, availabilityMode: "FREE_ONLY",
   };
   await withApi(async (url, init) => {
-    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
-    assert.equal(String(url), `http://localhost:3000/api/certifications/${id}`);
+    if (String(url).endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "csrf" });
+    assert.equal(String(url), `/api/gateway/certifications/${id}`);
     assert.equal(init?.method, "PATCH");
     assert.equal(init?.credentials, "include");
     assert.equal(new Headers(init?.headers).get("x-csrf-token"), "csrf");
@@ -29,12 +29,12 @@ test("published metadata updates use the existing ID and do not change publicati
 test("global pricing settings load and save through a CSRF-protected admin request", async () => {
   let updateSent = false;
   await withApi(async (url, init) => {
-    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+    if (String(url).endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "csrf" });
     if (!init?.method || init.method === "GET") {
-      assert.equal(String(url), "http://localhost:3000/api/admin/certifications/catalogue-settings");
+      assert.equal(String(url), "/api/gateway/admin/certifications/catalogue-settings");
       return Response.json({ defaultPriceMinor: null, defaultCurrency: null });
     }
-    assert.equal(String(url), "http://localhost:3000/api/admin/certifications/catalogue-settings");
+    assert.equal(String(url), "/api/gateway/admin/certifications/catalogue-settings");
     assert.equal(init.method, "PATCH");
     assert.equal(new Headers(init.headers).get("x-csrf-token"), "csrf");
     assert.deepEqual(JSON.parse(String(init.body)), { defaultPriceMinor: "1000", defaultCurrency: "EUR" });
@@ -73,14 +73,14 @@ test("providers use the real API and credentialed session-bound mutations", asyn
     count++;
     assert.equal(init?.credentials, "include");
     if (count === 1) {
-      assert.equal(String(url), "http://localhost:3000/api/admin/providers");
+      assert.equal(String(url), "/api/gateway/admin/providers");
       return Response.json([]);
     }
     if (count === 2) {
-      assert.equal(String(url), "http://localhost:3000/api/auth/me");
+      assert.equal(String(url), "/api/gateway/auth/me");
       return Response.json({ csrfToken: "csrf" });
     }
-    assert.equal(String(url), "http://localhost:3000/api/admin/providers");
+    assert.equal(String(url), "/api/gateway/admin/providers");
     assert.equal(init?.method, "POST");
     assert.equal(new Headers(init?.headers).get("x-csrf-token"), "csrf");
     assert.equal(new Headers(init?.headers).get("x-requested-with"), "certification-hub");
@@ -96,7 +96,7 @@ test("providers use the real API and credentialed session-bound mutations", asyn
 test("draft creation and explicit publication retry target the same ID", async () => {
   const mutations: Array<{ url: string; method: string | undefined; body: unknown }> = [];
   await withApi(async (url, init) => {
-    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+    if (String(url).endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "csrf" });
     assert.equal(new Headers(init?.headers).get("x-csrf-token"), "csrf");
     assert.equal(init?.credentials, "include");
     mutations.push({ url: String(url), method: init?.method, body: JSON.parse(String(init?.body)) });
@@ -105,11 +105,11 @@ test("draft creation and explicit publication retry target the same ID", async (
   }, async () => {
     const input = { providerId: provider.id, code: "X1", slug: "x1", name: "X1", freeQuestionQuota: 0 };
     const draft = await createCertification(input);
-    assert.deepEqual(mutations, [{ url: "http://localhost:3000/api/certifications", method: "POST", body: input }]);
+    assert.deepEqual(mutations, [{ url: "/api/gateway/certifications", method: "POST", body: input }]);
     await assert.rejects(publishCertification(draft.id));
     await publishCertification(draft.id);
     assert.deepEqual(mutations.slice(1), Array.from({ length: 2 }, () => ({
-      url: `http://localhost:3000/api/certifications/${id}/publication`, method: "PATCH", body: { status: "PUBLISHED" },
+      url: `/api/gateway/certifications/${id}/publication`, method: "PATCH", body: { status: "PUBLISHED" },
     })));
   });
 });
@@ -175,13 +175,13 @@ test("ambiguous create can be checked after 404, late conflict, and reload witho
   let lookups = 0;
   let posts = 0;
   await withApi(async (url, init) => {
-    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+    if (String(url).endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "csrf" });
     if (init?.method === "POST") {
       posts++;
       if (posts === 1) throw new Error("response lost");
       return Response.json({ message: "Conflict" }, { status: 409 });
     }
-    assert.equal(String(url), "http://localhost:3000/api/admin/certifications/by-slug/x1");
+    assert.equal(String(url), "/api/gateway/admin/certifications/by-slug/x1");
     assert.equal(init?.credentials, "include");
     lookups++;
     return lookups === 1 ? new Response(null, { status: 404 }) : Response.json(record);

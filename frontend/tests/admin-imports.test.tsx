@@ -29,7 +29,7 @@ test("upload chooses an existing version or creates one once and retains it on u
     let fail = true;
     await withFetch(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+      if (url.endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "csrf" });
       calls.push(url);
       if (url.endsWith("/packages")) {
         assert.deepEqual(JSON.parse(String(init?.body)), { certificationId: "cert-1", versionLabel: "custom" });
@@ -52,7 +52,7 @@ test("upload chooses an existing version or creates one once and retains it on u
 
 test("duplicate version labels provide actionable validation", async () => {
   await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "http://localhost:3000" }, async () => {
-    await withFetch(async (input) => String(input).endsWith("/api/auth/me")
+    await withFetch(async (input) => String(input).endsWith("/api/gateway/auth/me")
       ? Response.json({ csrfToken: "csrf" }) : Response.json({ message: "Conflict" }, { status: 409 }), async () => {
       await assert.rejects(uploadToVersion("cert", "", "duplicate", [
         new File(["%PDF-1"], "first.pdf", { type: "application/pdf" }),
@@ -167,7 +167,7 @@ test("multipart upload repeats the private files field and leaves its boundary t
     await withFetch(async (input, init) => {
       calls++;
       if (calls === 1) {
-        assert.equal(String(input), "http://localhost:3000/api/auth/me");
+        assert.equal(String(input), "/api/gateway/auth/me");
         assert.equal(init?.credentials, "include");
         return Response.json({ csrfToken: "session-csrf" });
       }

@@ -130,7 +130,7 @@ test("production proxy rejects configured loopback API targets", async () => {
 test("pasted text and screenshot use protected endpoints and retain uncertainty for editing", async () => {
   await withEnvironment({ NEXT_PUBLIC_API_BASE_URL: "https://api.example.test" }, async () => {
     await withFetch(async (input, init) => {
-      if (String(input).endsWith("/api/auth/me")) return Response.json({ csrfToken: "session-csrf" });
+      if (String(input).endsWith("/api/gateway/auth/me")) return Response.json({ csrfToken: "session-csrf" });
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("X-CSRF-Token"), "session-csrf");
       if (String(input).endsWith("/extract-text")) {
