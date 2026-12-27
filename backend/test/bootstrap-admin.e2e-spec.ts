@@ -11,6 +11,15 @@ import { PrismaModule } from '../src/modules/prisma/prisma.module';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 
 const database = process.env.BOOTSTRAP_TEST_DATABASE_URL;
+if (process.env.CI && !database) throw new Error('BOOTSTRAP_TEST_DATABASE_URL must be set in CI');
+if (database && new URL(database).pathname !== '/certification_hub_bootstrap_test') {
+  throw new Error('BOOTSTRAP_TEST_DATABASE_URL must use the dedicated disposable database named certification_hub_bootstrap_test.');
+}
+if (database && [process.env.DATABASE_URL, process.env.AUTH_TEST_DATABASE_URL].some(
+  (other) => other && new URL(other).pathname === new URL(database).pathname,
+)) {
+  throw new Error('BOOTSTRAP_TEST_DATABASE_URL must name a different database from DATABASE_URL and AUTH_TEST_DATABASE_URL.');
+}
 (database ? describe : describe.skip)('first administrator bootstrap with PostgreSQL', () => {
   let app: INestApplication;
   let db: PrismaService;
@@ -55,6 +64,14 @@ const database = process.env.BOOTSTRAP_TEST_DATABASE_URL;
   });
 
   it('rolls back failures, serializes competing attempts, and grants effective editor permissions', async () => {
+    await db.user.update({ where: { id: ids[0] }, data: { status: 'SUSPENDED' } });
+    await expect(run(emails[0])).rejects.toThrow(/must be active/);
+    await db.user.update({ where: { id: ids[0] }, data: { status: 'ACTIVE', emailVerifiedAt: null } });
+    await expect(run(emails[0])).rejects.toThrow(/must be active/);
+    await db.user.update({ where: { id: ids[0] }, data: { emailVerifiedAt: new Date(), passwordHash: null } });
+    await expect(run(emails[0])).rejects.toThrow(/must be active/);
+    await db.user.update({ where: { id: ids[0] }, data: { passwordHash: await argon2.hash(password) } });
+    await expect(run(`${randomUUID()}@example.test`)).rejects.toThrow(/must already exist/);
     await expect(db.$transaction(async (tx) => {
       await bootstrapFirstAdmin(tx, emails[0]);
       throw new Error('rollback');
@@ -64,6 +81,7 @@ const database = process.env.BOOTSTRAP_TEST_DATABASE_URL;
 
     const results = await Promise.allSettled(emails.map(run));
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
     const role = await db.userRole.findFirstOrThrow({ where: { userId: { in: ids }, role: { code: 'ADMIN' } } });
     expect(await db.userRole.count({ where: { userId: { in: ids }, role: { code: 'ADMIN' } } })).toBe(1);
     expect(await db.auditEvent.count({ where: { action: 'ADMIN_BOOTSTRAPPED', entityId: { in: ids } } })).toBe(1);

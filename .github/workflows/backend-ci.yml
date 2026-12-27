@@ -33,6 +33,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      bootstrap-postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: identity_ci
+          POSTGRES_DB: certification_hub_bootstrap_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5433:5432
+        options: >-
+          --health-cmd "pg_isready -U identity_ci -d certification_hub_bootstrap_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://identity_ci@127.0.0.1:5432/identity_ci?schema=public
     steps:
@@ -54,6 +67,11 @@ jobs:
       - name: Apply migrations
         working-directory: backend
         run: npm run prisma:migrate:deploy
+      - name: Apply bootstrap test migrations
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://identity_ci@127.0.0.1:5433/certification_hub_bootstrap_test?schema=public
+        run: npm run prisma:migrate:deploy
       - name: Lint
         working-directory: backend
         run: npm run lint
@@ -67,4 +85,5 @@ jobs:
         working-directory: backend
         env:
           AUTH_TEST_DATABASE_URL: postgresql://identity_ci@127.0.0.1:5432/identity_ci?schema=public
+          BOOTSTRAP_TEST_DATABASE_URL: postgresql://identity_ci@127.0.0.1:5433/certification_hub_bootstrap_test?schema=public
         run: npm run test:e2e

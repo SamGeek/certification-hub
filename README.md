@@ -96,6 +96,50 @@ Backend and frontend scripts are documented in their respective package manifest
 
 Deployments use `prisma migrate deploy`, never `migrate dev`.
 
+### PostgreSQL identity integration tests
+
+These tests change roles and delete accounts, sessions and audit records. Use
+**only disposable test databases**, never the Compose development database or
+production. The auth database must initially have no ADMIN assignments. The
+bootstrap database must be separate, initially have no ADMIN assignments or
+`ADMIN_BOOTSTRAPPED` events, and be named `certification_hub_bootstrap_test`
+(enforced by the test). `DATABASE_URL` and `AUTH_TEST_DATABASE_URL`, if set,
+must name different databases from the bootstrap database. The name alone does
+not make an existing database safe.
+Do not run either suite concurrently against the same databases.
+
+For example, with Docker running, create a separate ephemeral PostgreSQL
+container (this does not use or change the Compose stack or its `.env` files):
+
+```bash
+docker run -d --name certification-hub-test-postgres --rm \
+  -e POSTGRES_USER=test -e POSTGRES_DB=certification_hub_auth_test \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 postgres:16-alpine
+until docker exec certification-hub-test-postgres pg_isready -U test -d certification_hub_auth_test; do sleep 1; done
+docker exec certification-hub-test-postgres createdb -U test certification_hub_bootstrap_test
+TEST_PORT=$(docker port certification-hub-test-postgres 5432/tcp | sed 's/.*://')
+export AUTH_TEST_DATABASE_URL="postgresql://test@127.0.0.1:${TEST_PORT}/certification_hub_auth_test?schema=public"
+export BOOTSTRAP_TEST_DATABASE_URL="postgresql://test@127.0.0.1:${TEST_PORT}/certification_hub_bootstrap_test?schema=public"
+cd backend
+npm install
+npm run prisma:generate
+DATABASE_URL="$AUTH_TEST_DATABASE_URL" npm run prisma:migrate:deploy
+DATABASE_URL="$BOOTSTRAP_TEST_DATABASE_URL" npm run prisma:migrate:deploy
+DATABASE_URL="$AUTH_TEST_DATABASE_URL" npm run test:e2e
+npm run lint
+cd ..
+docker stop certification-hub-test-postgres
+unset AUTH_TEST_DATABASE_URL BOOTSTRAP_TEST_DATABASE_URL TEST_PORT
+```
+
+The container has no persistent volume; stopping it deletes both databases.
+If a command fails, still run `docker stop certification-hub-test-postgres`
+to clean up. With either URL missing the corresponding suite skips locally;
+CI requires both URLs, migrates separate disposable PostgreSQL services and runs
+the full E2E suite. To run just bootstrap, use
+`npm --prefix backend run test:e2e -- --runTestsByPath test/bootstrap-admin.e2e-spec.ts`
+with its URL set as above.
+
 ### First administrator bootstrap
 
 Start the Compose stack and wait for the backend to finish applying migrations.
@@ -130,11 +174,15 @@ CONTENT_EDITOR permissions; no separate editor assignment is required. If the
 command refuses to run, check account verification/status and existing ADMIN
 assignments; do not delete the audit event to retry.
 
-Bootstrap integration tests require a **dedicated disposable** migrated
-PostgreSQL database with no ADMIN assignments or `ADMIN_BOOTSTRAPPED` audit
-events. Set `BOOTSTRAP_TEST_DATABASE_URL` to that database and run
-`npm --prefix backend run test:e2e -- --runTestsByPath test/bootstrap-admin.e2e-spec.ts`.
-The tests create and remove their own accounts and audit event.
+Certification editors can list providers with `GET /api/admin/providers` and
+create one with `POST /api/admin/providers` using `{ "code": "example",
+"name": "Example" }`. Codes use lowercase letters, digits and hyphens (up to
+64 characters); names must be nonblank and at most 200 characters. Both routes
+require an editor session (ADMIN inherits this role); creation also requires the
+standard origin, requested-with and CSRF headers. Providers are not seeded.
+Editors can also use `GET /api/admin/certifications/by-slug/:slug` to retrieve
+the status and submitted fields of a certification, including drafts, for
+recovery after an interrupted creation. The route returns 404 if it is absent.
 
 ## Identity API
 
@@ -188,9 +236,3 @@ Expired records may need periodic operational
 cleanup. Session expiry is configured with `AUTH_SESSION_TTL_SECONDS` (300 to
 2592000; default 604800). The migration normalizes existing email addresses and
 fails if they collide; resolve duplicate accounts before deployment.
-
-For PostgreSQL identity integration tests, apply migrations to an isolated
-database, then run `AUTH_TEST_DATABASE_URL=... npm --prefix backend run test:e2e`.
-The tests create and delete their own accounts and must never target production.
-Backend CI provisions a disposable loopback-only PostgreSQL service and requires
-this variable so identity tests cannot silently skip in CI.

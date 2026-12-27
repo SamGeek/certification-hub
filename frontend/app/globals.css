@@ -129,10 +129,10 @@ h2, h3 { line-height: 1.25; }
 .admin-heading { padding: 2.5rem 0 1rem; }
 .admin-heading h1 { margin: 0.25rem 0; }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.25rem 0; }
-.disabled-form { display: grid; max-width: 40rem; gap: 1rem; margin: 1.5rem 0; }
-.disabled-form label { display: grid; gap: 0.35rem; font-weight: 700; }
-.disabled-form input, .disabled-form textarea { width: 100%; min-height: 2.8rem; border: 1px solid #788b99; border-radius: 0.45rem; padding: 0.5rem; }
-.disabled-form textarea { min-height: 7rem; }
+.certification-form { display: grid; max-width: 40rem; gap: 1rem; margin: 1.5rem 0; }
+.certification-form label { display: grid; gap: 0.35rem; font-weight: 700; }
+.certification-form input, .certification-form textarea, .certification-form select { width: 100%; min-height: 2.8rem; border: 1px solid #788b99; border-radius: 0.45rem; padding: 0.5rem; background: var(--surface); color: var(--ink); }
+.certification-form textarea { min-height: 7rem; }
 .import-workspace { padding-bottom: 4rem; }
 .import-panel { margin: 1.5rem 0; border: 1px solid var(--line); border-radius: 0.75rem; padding: clamp(1rem, 3vw, 1.5rem); background: var(--surface); }
 .import-panel h2, .import-panel h3 { margin-top: 0; }

@@ -27,12 +27,14 @@ Set `NEXT_PUBLIC_API_BASE_URL` to the browser-reachable NestJS API base URL (nor
 - `/reset-password?token=…` — set a new password from the reset email.
 - `/` — published catalogue with text search, provider code, level, and API-backed pagination.
 - `/certifications/[slug]` — public certification details and exact minor-unit price formatting.
-- `/admin/certifications` — read-only list of published certifications and administration access state.
-- `/admin/certifications/new` — disabled form showing the unavailable dependencies.
+- `/admin/certifications` — list of published certifications and links to administration workflows.
+- `/admin/certifications/new` — select or create a provider, save a certification draft, and explicitly publish it.
 - `/admin/imports` — local development upload, processing, batch review and explicitly confirmed publication workflow.
 
 Catalogue requests use the API's documented `page`, `limit`, `q`, `provider`, `level`, and `sortOrder` parameters. Only public certification fields are mapped into page data.
 
 The development import screen runs only on localhost and requires a valid CONTENT_EDITOR or ADMIN session for backend access. It supports multiple PDFs per batch, asynchronous status/retry, page transcript provenance, manual corrections and a separate explicit validation and publication step. Authentication forms call backend endpoints directly with credentialed requests and the required request-origin marker. Session cookies are HttpOnly; the browser never reads or constructs session tokens. Session-bound CSRF tokens are obtained from `/api/auth/me` and sent only with mutations. The UI does not store passwords or session tokens after submission.
+
+Certification and provider creation also require an ADMIN or CONTENT_EDITOR session and use direct credentialed browser requests to `NEXT_PUBLIC_API_BASE_URL`. Saving creates a draft; publication requires a separate explicit action. The draft ID and, while creation is unconfirmed, the submitted fields are kept in session storage so the same tab can resume after reloading. If publication fails, retry it on the same draft. After an ambiguous creation failure or conflict, use the verification action to recover only a matching draft; if none is found, creation can be retried, with verification available again if a late first request causes a conflict.
 
 The current public API does not provide real question counts, objectives/domains, or user entitlements. The interface does not infer or claim any of them.

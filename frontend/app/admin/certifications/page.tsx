@@ -22,7 +22,7 @@ export default async function AdminCertificationsPage() {
       </section>
       <div className="admin-actions">
         <Link className="button" href="/admin/imports">Importer des banques PDF (local)</Link>
-        <Link className="button button-secondary" href="/admin/certifications/new">Consulter le formulaire indisponible</Link>
+        <Link className="button button-secondary" href="/admin/certifications/new">Créer une certification</Link>
       </div>
       <section aria-labelledby="published-heading">
         <h2 id="published-heading">Certifications publiées</h2>

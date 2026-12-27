@@ -102,7 +102,9 @@ test("administration catalogue reports real results and network errors without a
     assert.match(markup, /could not be reached/);
     assert.doesNotMatch(markup, /403/);
   });
-  assert.doesNotMatch(renderToStaticMarkup(<NewCertificationPage />), /403|serveur refuse/);
+  const creation = renderToStaticMarkup(<NewCertificationPage />);
+  assert.match(creation, /Chargement des providers/);
+  assert.doesNotMatch(creation, /Formulaire non disponible|Formulaire désactivé/);
 });
 
 test("rendered catalogue includes certification navigation and pagination preserving filters", () => {
