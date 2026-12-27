@@ -827,14 +827,18 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       await tx.importPageResult.deleteMany({ where: { importBatchId: batchId } });
     });
 
-    const wholeDocument = await this.runTool('pdftotext', ['-layout', documentPath, '-'], 60_000);
-    const extractedPages = wholeDocument.stdout.split('\f');
     const pages: Array<{ pageNumber: number; text: string; extractionMethod: ExtractionMethod; warningCodes: string[] }> = [];
     let hasOcr = false;
     let ocrLanguages: string | undefined;
+    let totalExtractedCharacters = 0;
 
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-      let text = extractedPages[pageNumber - 1] ?? '';
+      const extracted = await this.runTool(
+        'pdftotext',
+        ['-f', String(pageNumber), '-l', String(pageNumber), '-layout', documentPath, '-'],
+        15_000,
+      );
+      let text = extracted.stdout;
       let extractionMethod: ExtractionMethod = ExtractionMethod.PDF_TEXT;
       const warningCodes: string[] = [];
       if (text.replace(/[\s\W_]/g, '').length < 20) {
@@ -856,6 +860,8 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         }
       }
       if (text.length > 500_000) throw new Error('A PDF page exceeds the supported extracted-text limit');
+      totalExtractedCharacters += text.length;
+      if (totalExtractedCharacters > 100_000_000) throw new Error('The PDF exceeds the supported total extracted-text limit');
       pages.push({ pageNumber, text, extractionMethod, warningCodes });
     }
 
