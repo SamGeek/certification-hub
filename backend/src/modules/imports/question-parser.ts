@@ -97,13 +97,14 @@ function isEditorialLine(line: string): boolean {
 }
 
 function isEditorialQuestion(lines: Array<{ text: string }>): boolean {
-  if (lines.some(({ text }) => optionLine.test(text))) return false;
   const text = lines.map(({ text }, index) => {
     if (index !== 0) return text.trim();
     return (text.match(explicitQuestionStart) ?? text.match(numberedQuestionStart))?.[2]?.trim() ?? text.trim();
   });
-  return text.some((line) => /^about\s+certy\s*iq\s*$/i.test(line))
-    && text.some((line) => /^premium exam material\b/i.test(line));
+  return (text.some((line) => /^about\s+certy\s*iq\s*$/i.test(line))
+      && text.some((line) => /^premium exam material\s*$/i.test(line)))
+    || (text.some((line) => /^(?:get|buy|purchase|download)\b.*\b(?:exam|brain)\s+dumps?\b/i.test(line))
+      && text.some((line) => /^call to action\s*:\s*(?:purchase|buy|download|visit)\b/i.test(line)));
 }
 
 function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {

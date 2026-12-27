@@ -373,6 +373,27 @@ describe('parseDocumentQuestions', () => {
     expect(questions[0].answerOptions[0].optionText).toBe('Microsoft');
   });
 
+  it('excludes promotional blocks with choices or explicit purchase calls to action', () => {
+    const questions = parseDocumentQuestions([{
+      pageNumber: 1,
+      text: [
+        'Question 1: About CertyIQ',
+        'Premium exam material',
+        'A. Get premium access',
+        'B. Contact sales',
+        'Question 2: Get the best brain dumps',
+        'Call to action: purchase premium material',
+        'Question 3: How should a team handle a call to action in an ad?',
+        'A. Track it',
+        'B. Ignore it',
+        'Answer: A',
+      ].join('\n'),
+    }]);
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0].questionText).toBe('How should a team handle a call to action in an ad?');
+  });
+
   it('preserves legitimate URLs, email addresses, product names and commercial terms throughout questions', () => {
     const questions = parseDocumentQuestions([{
       pageNumber: 1,
