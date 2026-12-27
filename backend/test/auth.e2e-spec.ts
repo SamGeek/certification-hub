@@ -94,19 +94,28 @@ if (process.env.CI && !database) throw new Error('AUTH_TEST_DATABASE_URL must be
     const role = await db.role.upsert({ where: { code: 'ADMIN' }, create: { code: 'ADMIN', name: 'Admin' }, update: {} });
     await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
     const { cookies, csrf } = await login();
-    expect(cookies[0]).toMatch(/HttpOnly/);
-    expect(cookies[0]).toMatch(/Secure/);
-    expect(cookies[0]).toMatch(/SameSite=Lax/);
-    expect(cookies[0]).toMatch(/Path=\/api/);
+    expect(cookies).toHaveLength(2);
+    for (const cookie of cookies) {
+      expect(cookie).toMatch(/HttpOnly/);
+      expect(cookie).toMatch(/Secure/);
+      expect(cookie).toMatch(/SameSite=Lax/);
+      expect(cookie).toMatch(/Path=\/(?:;|$)/);
+      expect(cookie).toMatch(/Expires=/);
+    }
     const storedSession = await db.userSession.findFirstOrThrow({ where: { userId: user.id } });
     expect(storedSession.tokenHash).not.toContain(cookies[0].split(';')[0].split('=')[1]);
     const me = await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookies).expect(200);
+    expect(me.body.csrfToken).toBe(csrf);
     expect(me.body.roles).toEqual(expect.arrayContaining(['USER', 'ADMIN', 'CONTENT_EDITOR']));
     expect(me.body.permissions).toContain('content:edit');
     expect(me.body.passwordHash).toBeUndefined();
     await post('logout').set('Cookie', cookies).expect(401);
     await request(app.getHttpServer()).post('/api/auth/logout').set('Origin', 'http://localhost:3002').set('X-Requested-With', 'certification-hub').set('X-CSRF-Token', csrf).set('Cookie', cookies).expect(403);
-    await post('logout').set('Cookie', cookies).set('X-CSRF-Token', csrf).expect(200);
+    const logout = await post('logout').set('Cookie', cookies).set('X-CSRF-Token', csrf).expect(200);
+    for (const cookie of logout.headers['set-cookie'] as unknown as string[]) {
+      expect(cookie).toMatch(/Path=\/(?:;|$)/);
+      expect(cookie).toMatch(/Expires=Thu, 01 Jan 1970/);
+    }
     await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookies).expect(401);
     const next = await login();
     await db.userSession.updateMany({ where: { userId: user.id }, data: { expiresAt: new Date(0) } });
