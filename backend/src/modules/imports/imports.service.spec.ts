@@ -24,7 +24,7 @@ describe('ImportsService', () => {
     await rm(temporaryDirectory, { recursive: true, force: true });
   });
 
-  it('deletes an unprotected import group, its private PDF and its parsing rows', async () => {
+  it('deletes an unprotected import group and its entire version, files and dependent parsing rows', async () => {
     const blobKey = '00000000-0000-4000-8000-000000000001.pdf';
     const sharedBlobKey = '00000000-0000-4000-8000-000000000004.pdf';
     const batchId = '00000000-0000-4000-8000-000000000002';
@@ -37,54 +37,38 @@ describe('ImportsService', () => {
     await mkdir(join(temporaryDirectory, 'staging'), { recursive: true });
     await writeFile(join(temporaryDirectory, 'staging', `${batchId}-1-image.png`), 'temporary');
     await writeFile(join(temporaryDirectory, 'staging', `${sharedBatchId}-1-image.png`), 'temporary');
-    const group = {
-      id: groupId,
-      deletionRequestedAt: null as Date | null,
-      contentPackage: { id: 'package-1', status: 'IN_REVIEW' },
-      batches: [
-        {
-          id: batchId,
-          status: 'IN_REVIEW',
-          sourceDocument: {
-            id: 'document-1',
-            blobKey,
-            importBatches: [{ importGroupId: groupId }],
-          },
-        },
-        {
-          id: sharedBatchId,
-          status: 'IN_REVIEW',
-          sourceDocument: {
-            id: 'document-2',
-            blobKey: sharedBlobKey,
-            importBatches: [{ importGroupId: groupId }, { importGroupId: 'group-other' }],
-          },
-        },
+    const packageRecord = {
+      id: 'package-1',
+      certificationId: 'certification-1',
+      status: 'IN_REVIEW',
+      documents: [
+        { blobKey, importBatches: [{ id: batchId, status: 'IN_REVIEW' }] },
+        { blobKey: sharedBlobKey, importBatches: [{ id: sharedBatchId, status: 'IN_REVIEW' }] },
       ],
-    };
-    const current = {
-      deletionRequestedAt: new Date(),
-      contentPackageId: 'package-1',
-      batches: [{ id: batchId }, { id: sharedBatchId }],
+      importGroups: [{ id: groupId }, { id: 'group-other' }],
+      questions: [],
+      _count: { orders: 0, entitlements: 0, practiceSessions: 0, examSessions: 0, pdfExports: 0 },
     };
     const tx = {
       $queryRaw: jest.fn(),
-      importGroup: {
-        findUnique: jest.fn().mockResolvedValueOnce(group).mockResolvedValueOnce(current),
-        update: jest.fn(() => { group.deletionRequestedAt = new Date(); }),
+      contentPackage: {
+        findUnique: jest.fn()
+          .mockResolvedValueOnce(packageRecord)
+          .mockResolvedValueOnce({ status: 'REJECTED', importGroups: [{ id: groupId }, { id: 'group-other' }] }),
+        update: jest.fn(),
         delete: jest.fn(),
       },
-      dumpQuestion: { findFirst: jest.fn().mockResolvedValue(null), deleteMany: jest.fn() },
-      sourceDocument: { deleteMany: jest.fn() },
-      importBatch: { count: jest.fn().mockResolvedValue(0) },
-      contentPackage: { updateMany: jest.fn() },
+      importGroup: {
+        findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }),
+        updateMany: jest.fn(),
+      },
+      dumpQuestion: { deleteMany: jest.fn() },
       auditEvent: { create: jest.fn() },
     };
     const prisma = {
-      importGroup: {
-        findUnique: jest.fn().mockResolvedValue({
-          contentPackage: { certificationId: 'certification-1' },
-        }),
+      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }) },
+      contentPackage: {
+        findUnique: jest.fn().mockResolvedValue({ certificationId: 'certification-1' }),
       },
       $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
     };
@@ -93,21 +77,18 @@ describe('ImportsService', () => {
       await expect(service.deleteImportGroup(groupId, 'operator-1'))
         .resolves.toEqual({ id: groupId, status: 'DELETED' });
       await expect(readFile(join(temporaryDirectory, blobKey))).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(readFile(join(temporaryDirectory, sharedBlobKey))).resolves.toEqual(Buffer.from('%PDF-shared'));
+      await expect(readFile(join(temporaryDirectory, sharedBlobKey))).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(readFile(join(temporaryDirectory, 'staging', `${batchId}-1-image.png`)))
         .rejects.toMatchObject({ code: 'ENOENT' });
       await expect(readFile(join(temporaryDirectory, 'staging', `${sharedBatchId}-1-image.png`)))
         .rejects.toMatchObject({ code: 'ENOENT' });
-      expect(tx.importGroup.update).toHaveBeenCalledWith(expect.objectContaining({
+      expect(tx.importGroup.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { contentPackageId: 'package-1' },
         data: { deletionRequestedAt: expect.any(Date) },
       }));
-      expect(tx.dumpQuestion.deleteMany).toHaveBeenCalledWith({
-        where: { importBatchId: { in: [batchId, sharedBatchId] } },
-      });
-      expect(tx.sourceDocument.deleteMany).toHaveBeenCalledWith({
-        where: { id: { in: ['document-1'] }, importBatches: { none: {} } },
-      });
-      expect(tx.importGroup.delete).toHaveBeenCalledWith({ where: { id: groupId } });
+      expect(tx.contentPackage.update).toHaveBeenCalledWith({ where: { id: 'package-1' }, data: { status: 'REJECTED' } });
+      expect(tx.dumpQuestion.deleteMany).toHaveBeenCalledWith({ where: { contentPackageId: 'package-1' } });
+      expect(tx.contentPackage.delete).toHaveBeenCalledWith({ where: { id: 'package-1' } });
       expect(tx.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({ action: 'IMPORT_GROUP_DELETED', actorUserId: 'operator-1' }),
       }));
@@ -118,46 +99,55 @@ describe('ImportsService', () => {
   });
 
   it('refuses deletion of active, approved or referenced import data', async () => {
-    const baseGroup = {
-      id: 'group-1',
-      deletionRequestedAt: null as Date | null,
-      contentPackage: { id: 'package-1', status: 'DRAFT' },
-      batches: [{
-        id: 'batch-1',
-        status: 'IN_REVIEW',
-        sourceDocument: { id: 'document-1', blobKey: '00000000-0000-4000-8000-000000000001.pdf', importBatches: [{ importGroupId: 'group-1' }] },
-      }],
+    const basePackage = {
+      id: 'package-1',
+      certificationId: 'cert-1',
+      status: 'DRAFT',
+      documents: [{ blobKey: '00000000-0000-4000-8000-000000000001.pdf', importBatches: [{ id: 'batch-1', status: 'IN_REVIEW' }] }],
+      importGroups: [{ id: 'group-1' }],
+      questions: [],
+      _count: { orders: 0, entitlements: 0, practiceSessions: 0, examSessions: 0, pdfExports: 0 },
     };
-    for (const group of [
-      { ...baseGroup, batches: [{ ...baseGroup.batches[0], status: 'PROCESSING' }] },
-      { ...baseGroup, contentPackage: { ...baseGroup.contentPackage, status: 'PUBLISHED' } },
+    for (const packageRecord of [
+      { ...basePackage, documents: [{ ...basePackage.documents[0], importBatches: [{ id: 'batch-1', status: 'PROCESSING' }] }] },
+      { ...basePackage, status: 'PUBLISHED' },
     ]) {
       const tx = {
         $queryRaw: jest.fn(),
-        importGroup: { findUnique: jest.fn().mockResolvedValue(group), update: jest.fn() },
-        dumpQuestion: { findFirst: jest.fn().mockResolvedValue(null) },
+        contentPackage: { findUnique: jest.fn().mockResolvedValue(packageRecord), update: jest.fn() },
+        importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }), updateMany: jest.fn() },
       };
       const prisma = {
-        importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackage: { certificationId: 'cert-1' } }) },
+        importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }) },
+        contentPackage: { findUnique: jest.fn().mockResolvedValue({ certificationId: 'cert-1' }) },
         $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
       };
       const service = new ImportsService(prisma as unknown as PrismaService);
       await expect(service.deleteImportGroup('group-1', 'operator-1')).rejects.toBeInstanceOf(ConflictException);
-      expect(tx.importGroup.update).not.toHaveBeenCalled();
+      expect(tx.contentPackage.update).not.toHaveBeenCalled();
     }
 
     const tx = {
       $queryRaw: jest.fn(),
-      importGroup: { findUnique: jest.fn().mockResolvedValue(baseGroup), update: jest.fn() },
-      dumpQuestion: { findFirst: jest.fn().mockResolvedValue({ id: 'question-1' }) },
+      contentPackage: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...basePackage,
+          questions: [{
+            id: 'question-1', isPublished: false, reviewStatus: 'APPROVED', freeSelections: [], sessionQuestions: [],
+          }],
+        }),
+        update: jest.fn(),
+      },
+      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }), updateMany: jest.fn() },
     };
     const prisma = {
-      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackage: { certificationId: 'cert-1' } }) },
+      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }) },
+      contentPackage: { findUnique: jest.fn().mockResolvedValue({ certificationId: 'cert-1' }) },
       $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
     };
     await expect(new ImportsService(prisma as unknown as PrismaService).deleteImportGroup('group-1', 'operator-1'))
       .rejects.toBeInstanceOf(ConflictException);
-    expect(tx.importGroup.update).not.toHaveBeenCalled();
+    expect(tx.contentPackage.update).not.toHaveBeenCalled();
   });
 
   it('returns not found for an unknown import group', async () => {
@@ -166,59 +156,105 @@ describe('ImportsService', () => {
       .rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('lists only versions without import groups and deletes an orphan version', async () => {
+    const packageRecord = {
+      id: 'orphan-package',
+      certificationId: 'cert-1',
+      status: 'DRAFT',
+      documents: [],
+      importGroups: [],
+      questions: [],
+      _count: { orders: 0, entitlements: 0, practiceSessions: 0, examSessions: 0, pdfExports: 0 },
+    };
+    const tx = {
+      $queryRaw: jest.fn(),
+      contentPackage: {
+        findUnique: jest.fn()
+          .mockResolvedValueOnce(packageRecord)
+          .mockResolvedValueOnce({ status: 'REJECTED', importGroups: [] }),
+        update: jest.fn(),
+        delete: jest.fn(),
+      },
+      dumpQuestion: { deleteMany: jest.fn() },
+      auditEvent: { create: jest.fn() },
+    };
+    const prisma = {
+      contentPackage: {
+        findMany: jest.fn().mockResolvedValue([packageRecord]),
+        findUnique: jest.fn().mockResolvedValue({ certificationId: 'cert-1' }),
+      },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+
+    await expect(service.listOrphanPackages('cert-1')).resolves.toEqual([packageRecord]);
+    expect(prisma.contentPackage.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { certificationId: 'cert-1', importGroups: { none: {} } },
+    }));
+    await expect(service.deleteOrphanPackage('orphan-package', 'operator-1')).resolves.toEqual({
+      id: 'orphan-package', status: 'DELETED',
+    });
+    expect(tx.contentPackage.delete).toHaveBeenCalledWith({ where: { id: 'orphan-package' } });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'ORPHAN_PACKAGE_DELETED', entityId: 'orphan-package' }),
+    }));
+  });
+
+  it('filters import groups by their certification when a filter is provided', async () => {
+    const prisma = { importGroup: { findMany: jest.fn().mockResolvedValue([]) } };
+    const service = new ImportsService(prisma as unknown as PrismaService);
+    await expect(service.listImportGroups('cert-1')).resolves.toEqual([]);
+    expect(prisma.importGroup.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { contentPackage: { certificationId: 'cert-1' } },
+    }));
+  });
+
   it('keeps deletion retryable after a storage failure and a missing staging directory', async () => {
     const blobKey = '00000000-0000-4000-8000-000000000001.pdf';
     const groupId = '00000000-0000-4000-8000-000000000003';
     const previousStorage = process.env.IMPORT_STORAGE_DIR;
     process.env.IMPORT_STORAGE_DIR = temporaryDirectory;
     await writeFile(join(temporaryDirectory, blobKey), '%PDF-test');
-    const group = {
-      id: groupId,
-      deletionRequestedAt: null as Date | null,
-      contentPackage: { id: 'package-1', status: 'DRAFT' },
-      batches: [{
-        id: '00000000-0000-4000-8000-000000000002',
-        status: 'FAILED',
-        sourceDocument: { id: 'document-1', blobKey, importBatches: [{ importGroupId: groupId }] },
-      }],
-    };
-    const current = {
-      deletionRequestedAt: new Date(),
-      contentPackageId: 'package-1',
-      batches: [{ id: 'batch-1' }],
+    const packageRecord = {
+      id: 'package-1',
+      certificationId: 'cert-1',
+      status: 'DRAFT',
+      documents: [{ blobKey, importBatches: [{ id: 'batch-1', status: 'FAILED' }] }],
+      importGroups: [{ id: groupId }],
+      questions: [],
+      _count: { orders: 0, entitlements: 0, practiceSessions: 0, examSessions: 0, pdfExports: 0 },
     };
     const tx = {
       $queryRaw: jest.fn(),
-      importGroup: {
-        findUnique: jest.fn()
-          .mockResolvedValueOnce(group)
-          .mockResolvedValueOnce({ ...group, deletionRequestedAt: new Date() })
-          .mockResolvedValueOnce(current),
-        update: jest.fn(() => { group.deletionRequestedAt = new Date(); }),
+      contentPackage: {
+        findUnique: jest.fn().mockImplementation(() => Promise.resolve({
+          ...packageRecord,
+          status: tx.contentPackage.update.mock.calls.length ? 'REJECTED' : 'DRAFT',
+        })),
+        update: jest.fn(),
         delete: jest.fn(),
       },
-      dumpQuestion: { findFirst: jest.fn().mockResolvedValue(null), deleteMany: jest.fn() },
-      sourceDocument: { deleteMany: jest.fn() },
-      importBatch: { count: jest.fn().mockResolvedValue(0) },
-      contentPackage: { updateMany: jest.fn() },
+      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }), updateMany: jest.fn() },
+      dumpQuestion: { deleteMany: jest.fn() },
       auditEvent: { create: jest.fn() },
     };
     const prisma = {
-      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackage: { certificationId: 'cert-1' } }) },
+      importGroup: { findUnique: jest.fn().mockResolvedValue({ contentPackageId: 'package-1' }) },
+      contentPackage: { findUnique: jest.fn().mockResolvedValue({ certificationId: 'cert-1' }) },
       $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
     };
     const removeFile = jest.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('Storage unavailable'));
     try {
       const service = new ImportsService(prisma as unknown as PrismaService);
       await expect(service.deleteImportGroup(groupId, 'operator-1')).rejects.toBeInstanceOf(ServiceUnavailableException);
-      expect(tx.importGroup.update).toHaveBeenCalledTimes(1);
+      expect(tx.importGroup.updateMany).toHaveBeenCalledTimes(1);
       removeFile.mockRestore();
       jest.spyOn(fs, 'readdir').mockRejectedValueOnce(
         Object.assign(new Error('Staging directory disappeared'), { code: 'ENOENT' }),
       );
       await expect(service.deleteImportGroup(groupId, 'operator-1'))
         .resolves.toEqual({ id: groupId, status: 'DELETED' });
-      expect(tx.importGroup.update).toHaveBeenCalledTimes(1);
+      expect(tx.importGroup.updateMany).toHaveBeenCalledTimes(2);
     } finally {
       if (previousStorage === undefined) delete process.env.IMPORT_STORAGE_DIR;
       else process.env.IMPORT_STORAGE_DIR = previousStorage;

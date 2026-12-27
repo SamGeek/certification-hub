@@ -316,9 +316,9 @@ model Certification {
 }
 
 model CatalogueSettings {
-  id                    Int    @id @default(1)
-  defaultPriceMinor     BigInt? @map("default_price_minor")
-  defaultCurrency       String? @map("default_currency") @db.Char(3)
+  id                Int     @id @default(1)
+  defaultPriceMinor BigInt? @map("default_price_minor")
+  defaultCurrency   String? @map("default_currency") @db.Char(3)
 
   @@map("catalogue_settings")
 }
@@ -470,7 +470,7 @@ model DumpQuestion {
   sourcePageStart         Int?                    @map("source_page_start")
   sourcePageEnd           Int?                    @map("source_page_end")
   sourceQuestionReference String?                 @map("source_question_reference")
-  reviewIdempotencyKey   String?                 @map("review_idempotency_key") @db.Uuid
+  reviewIdempotencyKey    String?                 @map("review_idempotency_key") @db.Uuid
   questionType            QuestionType            @map("question_type")
   questionText            String                  @map("question_text") @db.Text
   displayOrder            Int                     @map("display_order")

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AdminCertificationError, certificationCodePattern, clearPendingAttempt, clearPendingDraft, createCertification, createProvider,
-  findCertificationBySlug, listProviders, matchesCertificationAttempt, publishCertification,
+  findCertificationBySlug, getCatalogueSettings, listProviders, matchesCertificationAttempt, publishCertification,
   readPendingAttempt, readPendingDraft, savePendingAttempt, savePendingDraft, updateCertification,
+  updateCatalogueSettings,
 } from "../lib/admin-certifications";
 
 const provider = { id: "provider-1", code: "example", name: "Example" };
@@ -23,6 +24,27 @@ test("published metadata updates use the existing ID and do not change publicati
     assert.deepEqual(JSON.parse(String(init?.body)), input);
     return Response.json({ id });
   }, async () => updateCertification(id, input));
+});
+
+test("global pricing settings load and save through a CSRF-protected admin request", async () => {
+  let updateSent = false;
+  await withApi(async (url, init) => {
+    if (String(url).endsWith("/api/auth/me")) return Response.json({ csrfToken: "csrf" });
+    if (!init?.method || init.method === "GET") {
+      assert.equal(String(url), "http://localhost:3000/api/admin/certifications/catalogue-settings");
+      return Response.json({ defaultPriceMinor: null, defaultCurrency: null });
+    }
+    assert.equal(String(url), "http://localhost:3000/api/admin/certifications/catalogue-settings");
+    assert.equal(init.method, "PATCH");
+    assert.equal(new Headers(init.headers).get("x-csrf-token"), "csrf");
+    assert.deepEqual(JSON.parse(String(init.body)), { defaultPriceMinor: "1000", defaultCurrency: "EUR" });
+    updateSent = true;
+    return Response.json({ defaultPriceMinor: "1000", defaultCurrency: "EUR" });
+  }, async () => {
+    assert.deepEqual(await getCatalogueSettings(), { defaultPriceMinor: null, defaultCurrency: null });
+    await updateCatalogueSettings("1000", "EUR");
+    assert.equal(updateSent, true);
+  });
 });
 
 test("certification code pattern is valid in HTML Unicode sets mode", () => {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { amountToMinorUnits } from "../../lib/money";
 import {
   AdminCertificationError, certificationCodePattern, clearPendingAttempt, clearPendingDraft, createCertification, createProvider,
   findCertificationBySlug, listProviders, matchesCertificationAttempt, publishCertification,
@@ -148,13 +149,14 @@ export function CertificationCreation() {
     const currency = field("currency");
     if (!providerId || !name) { setError("Le provider et le nom sont requis."); return; }
     if (Boolean(price) !== Boolean(currency)) { setError("Renseignez le prix et la devise ensemble, ou laissez les deux vides."); return; }
-    if (price && BigInt(price) > 9223372036854775807n) { setError("Le prix dépasse la limite autorisée."); return; }
+    const priceMinor = price ? amountToMinorUnits(price, currency) : null;
+    if (price && priceMinor === null) { setError("Saisissez un montant valide avec au plus deux décimales."); return; }
     await submitDraft({
       providerId, code: field("code"), slug: field("slug"), name,
       freeQuestionQuota: Number(field("quota")),
       ...(field("description") ? { description: field("description") } : {}),
       ...(field("level") ? { level: field("level") } : {}),
-      ...(price ? { completePriceMinor: price, currency } : {}),
+      ...(priceMinor !== null ? { completePriceMinor: priceMinor, currency } : {}),
     });
   }
 
@@ -249,7 +251,7 @@ export function CertificationCreation() {
               <label>Description <textarea name="description" maxLength={5000} /></label>
               <label>Niveau <input name="level" maxLength={64} /></label>
               <label>Quota de questions gratuites <input name="quota" type="number" min="0" max="2147483647" step="1" defaultValue="0" required /></label>
-              <label>Prix complet (unités mineures, facultatif) <input name="price" inputMode="numeric" pattern="0|[1-9][0-9]{0,18}" /></label>
+              <label>Prix complet (ex. 10,00 €), facultatif <input name="price" inputMode="decimal" pattern="(?:0|[1-9][0-9]*)(?:[.,][0-9]{1,2})?" /></label>
               <label>Devise (code à trois lettres, facultatif) <input name="currency" maxLength={3} pattern="[A-Z]{3}" /></label>
               <p>La certification sera enregistrée en brouillon. Sa publication est une étape distincte.</p>
               <button className="button" type="submit" disabled={busy}>{busy ? "Enregistrement…" : "Enregistrer le brouillon"}</button>

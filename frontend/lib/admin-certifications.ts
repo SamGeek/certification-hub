@@ -164,6 +164,26 @@ export async function createCertification(input: CertificationInput): Promise<{ 
   return { id: result.id };
 }
 
+export type CatalogueSettings = { defaultPriceMinor: string | null; defaultCurrency: string | null };
+
+export async function getCatalogueSettings(): Promise<CatalogueSettings> {
+  const value = await request("/api/admin/certifications/catalogue-settings");
+  if (typeof value !== "object" || value === null) throw new AdminCertificationError("Configuration tarifaire invalide.");
+  const record = value as Record<string, unknown>;
+  if ((record.defaultPriceMinor !== null && typeof record.defaultPriceMinor !== "string")
+    || (record.defaultCurrency !== null && typeof record.defaultCurrency !== "string")) {
+    throw new AdminCertificationError("Configuration tarifaire invalide.");
+  }
+  return {
+    defaultPriceMinor: record.defaultPriceMinor as string | null,
+    defaultCurrency: record.defaultCurrency as string | null,
+  };
+}
+
+export async function updateCatalogueSettings(defaultPriceMinor: string | null, defaultCurrency: string | null): Promise<void> {
+  await request("/api/admin/certifications/catalogue-settings", "PATCH", { defaultPriceMinor, defaultCurrency });
+}
+
 export type RecoverableCertification = {
   id: string; slug: string; code: string; name: string; providerId: string; status: string;
   description: string | null; level: string | null; freeQuestionQuota: number;
@@ -172,7 +192,7 @@ export type RecoverableCertification = {
 
 export type CertificationUpdate = {
   code: string; slug: string; name: string; description: string | null; level: string | null;
-  freeQuestionQuota: number; completePriceMinor?: string; currency?: string; availabilityMode: string;
+  freeQuestionQuota: number; completePriceMinor?: string | null; currency?: string | null; availabilityMode: string;
 };
 
 export async function updateCertification(id: string, input: CertificationUpdate): Promise<void> {

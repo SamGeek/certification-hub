@@ -87,6 +87,19 @@ export class ImportsController {
     return this.imports.listPackages(certificationId);
   }
 
+  @Get('certifications/:certificationId/orphan-packages')
+  listOrphanPackages(@Param('certificationId', new ParseUUIDPipe()) certificationId: string) {
+    return this.imports.listOrphanPackages(certificationId);
+  }
+
+  @Delete('packages/:packageId')
+  deleteOrphanPackage(
+    @Param('packageId', new ParseUUIDPipe()) packageId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.imports.deleteOrphanPackage(packageId, actorId(request));
+  }
+
   @Post('packages')
   createPackage(@Body() dto: CreatePackageDto, @Req() request: AuthenticatedRequest) {
     return this.imports.createPackage(dto, actorId(request));
@@ -104,8 +117,11 @@ export class ImportsController {
   }
 
   @Get('batches')
-  listBatches() {
-    return this.imports.listImportGroups();
+  listBatches(@Query('certificationId') certificationId?: string) {
+    if (certificationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(certificationId)) {
+      throw new BadRequestException('Invalid certification ID');
+    }
+    return this.imports.listImportGroups(certificationId);
   }
 
   @Get('batches/:batchId')

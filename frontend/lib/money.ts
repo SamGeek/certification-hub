@@ -1,13 +1,18 @@
 const maxPriceMinor = 9223372036854775807n;
 
-function fractionDigits(currency: string): number {
-  return new Intl.NumberFormat("fr-FR", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+function fractionDigits(currency: string): number | null {
+  try {
+    return new Intl.NumberFormat("fr-FR", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 0;
+  } catch {
+    return null;
+  }
 }
 
 export function amountToMinorUnits(amount: string, currency: string): string | null {
   const normalized = amount.trim().replace(",", ".");
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(normalized)) return null;
   const digits = fractionDigits(currency);
+  if (digits === null) return null;
   const [whole, fraction = ""] = normalized.split(".");
   if (fraction.length > digits) return null;
   const minor = BigInt(whole) * 10n ** BigInt(digits)
@@ -19,6 +24,7 @@ export function minorUnitsToAmount(minorUnits: string | null, currency: string):
   if (minorUnits === null) return "";
   if (!/^\d+$/.test(minorUnits)) throw new RangeError("Price must be a non-negative integer string");
   const digits = fractionDigits(currency);
+  if (digits === null) return "";
   const amount = BigInt(minorUnits);
   const factor = 10n ** BigInt(digits);
   const whole = amount / factor;

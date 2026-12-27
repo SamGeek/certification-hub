@@ -45,6 +45,7 @@ class ReviewQuestionDto {
   reviewStatus!: 'NEEDS_REVIEW' | 'APPROVED' | 'REJECTED';
 
   @IsString()
+  @Matches(/\S/)
   @MaxLength(20000)
   questionText!: string;
 

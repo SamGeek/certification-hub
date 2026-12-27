@@ -13,6 +13,10 @@ describe('CertificationsService', () => {
       create: jest.Mock;
       update: jest.Mock;
     };
+    catalogueSettings: { findUnique: jest.Mock; upsert: jest.Mock };
+    contentPackage: { findFirst: jest.Mock };
+    dumpQuestion: { findMany: jest.Mock; count: jest.Mock };
+    freeQuestionSelection: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
 
@@ -25,6 +29,13 @@ describe('CertificationsService', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      catalogueSettings: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn(),
+      },
+      contentPackage: { findFirst: jest.fn() },
+      dumpQuestion: { findMany: jest.fn(), count: jest.fn() },
+      freeQuestionSelection: { findMany: jest.fn() },
       $transaction: jest.fn((queries: Promise<unknown>[]) => Promise.all(queries)),
     };
     service = new CertificationsService(prisma as unknown as PrismaService);
@@ -120,6 +131,124 @@ describe('CertificationsService', () => {
     await expect(service.findPublicBySlug('published-cert')).resolves.toMatchObject({
       completePriceMinor: '9900',
     });
+  });
+
+  it('uses the global default price only when a certification has no specific price', async () => {
+    prisma.certification.findMany.mockResolvedValue([
+      { id: 'specific', completePriceMinor: 2500n, currency: 'EUR' },
+      { id: 'default', completePriceMinor: null, currency: null },
+      { id: 'partial', completePriceMinor: null, currency: 'USD' },
+      { id: 'partial-price', completePriceMinor: 900n, currency: null },
+    ]);
+    prisma.certification.count.mockResolvedValue(4);
+    prisma.catalogueSettings.findUnique.mockResolvedValue({ defaultPriceMinor: 1000n, defaultCurrency: 'EUR' });
+
+    const result = await service.findPublic({ page: 1, limit: 10, sortOrder: 'ASC' });
+
+    expect(result.data.map(({ completePriceMinor, currency }) => [completePriceMinor, currency]))
+      .toEqual([['2500', 'EUR'], ['1000', 'EUR'], [null, 'USD'], ['900', null]]);
+  });
+
+  it('stores a paired global price and currency and permits clearing both', async () => {
+    prisma.catalogueSettings.upsert.mockResolvedValue({ defaultPriceMinor: 1000n, defaultCurrency: 'EUR' });
+    await expect(service.updateCatalogueSettings('1000', 'EUR')).resolves.toEqual({
+      defaultPriceMinor: '1000', defaultCurrency: 'EUR',
+    });
+    expect(prisma.catalogueSettings.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 1 },
+      create: { id: 1, defaultPriceMinor: 1000n, defaultCurrency: 'EUR' },
+    }));
+
+    prisma.catalogueSettings.upsert.mockResolvedValue({ defaultPriceMinor: null, defaultCurrency: null });
+    await expect(service.updateCatalogueSettings(null, null)).resolves.toEqual({
+      defaultPriceMinor: null, defaultCurrency: null,
+    });
+    await expect(service.updateCatalogueSettings('1000', null)).rejects.toThrow();
+  });
+
+  it('returns published questions in pages of ten for the currently published version', async () => {
+    const freeQuestionIds = Array.from({ length: 11 }, (_, index) => `question-${index + 1}`);
+    prisma.certification.findFirst.mockResolvedValue({
+      id: 'cert-1', freeQuestionQuota: 11, freeSelectionMode: 'DEFAULT_FIRST_N',
+    });
+    prisma.contentPackage.findFirst.mockResolvedValue({ id: 'package-1' });
+    prisma.dumpQuestion.findMany
+      .mockResolvedValueOnce(freeQuestionIds.map((id) => ({ id })))
+      .mockResolvedValueOnce([
+        {
+          id: 'question-11',
+          questionType: 'SINGLE_CHOICE',
+          questionText: 'Question',
+          answerOptions: [{ optionKey: 'A', optionText: 'Choice' }],
+          explanation: null,
+        },
+      ]);
+
+    const result = await service.findPublicQuestions('example-cert', '2');
+
+    expect(prisma.dumpQuestion.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: { contentPackageId: 'package-1', isPublished: true },
+      take: 11,
+    }));
+    expect(prisma.contentPackage.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { certificationId: 'cert-1', status: 'PUBLISHED' },
+    }));
+    expect(prisma.dumpQuestion.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { contentPackageId: 'package-1', isPublished: true, id: { in: ['question-11'] } },
+    }));
+    expect(result.meta).toEqual({ page: 2, limit: 10, total: 11, totalPages: 2 });
+    expect(result.data[0].answerOptions[0]).not.toHaveProperty('isCorrect');
+  });
+
+  it('rejects question pages that overflow the database offset range', async () => {
+    await expect(service.findPublicQuestions('example-cert', '214748366')).rejects.toThrow();
+  });
+
+  it('returns an empty page instead of repeating the final page for an out-of-range request', async () => {
+    prisma.certification.findFirst.mockResolvedValue({
+      id: 'cert-1', freeQuestionQuota: 1, freeSelectionMode: 'DEFAULT_FIRST_N',
+    });
+    prisma.contentPackage.findFirst.mockResolvedValue({ id: 'package-1' });
+    prisma.dumpQuestion.findMany.mockResolvedValueOnce([{ id: 'question-1' }]);
+
+    const result = await service.findPublicQuestions('example-cert', '2');
+
+    expect(result).toEqual({
+      data: [],
+      meta: { page: 2, limit: 10, total: 1, totalPages: 1 },
+    });
+    expect(prisma.dumpQuestion.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits curated previews to the explicitly selected free questions', async () => {
+    prisma.certification.findFirst.mockResolvedValue({
+      id: 'cert-1', freeQuestionQuota: 2, freeSelectionMode: 'CURATED',
+    });
+    prisma.contentPackage.findFirst.mockResolvedValue({ id: 'package-1' });
+    prisma.freeQuestionSelection.findMany.mockResolvedValue([
+      { questionId: 'free-question-b' },
+      { questionId: 'free-question-a' },
+    ]);
+    prisma.dumpQuestion.findMany.mockResolvedValue([
+      { id: 'free-question-a', questionType: 'SINGLE_CHOICE', questionText: 'A', answerOptions: [], explanation: null },
+      { id: 'free-question-b', questionType: 'SINGLE_CHOICE', questionText: 'B', answerOptions: [], explanation: null },
+    ]);
+
+    const result = await service.findPublicQuestions('example-cert');
+
+    expect(prisma.freeQuestionSelection.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        certificationId: 'cert-1',
+        contentPackageId: 'package-1',
+        question: { isPublished: true },
+      },
+      take: 2,
+    }));
+    expect(prisma.dumpQuestion.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { contentPackageId: 'package-1', isPublished: true, id: { in: ['free-question-b', 'free-question-a'] } },
+    }));
+    expect(result.data.map((question) => question.id)).toEqual(['free-question-b', 'free-question-a']);
+    expect(result.meta.total).toBe(2);
   });
 
   it('maps unique constraint errors to conflict', async () => {

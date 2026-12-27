@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   ApiError,
   getCertification,
+  getCertificationQuestions,
   searchCertifications,
   submitAdminMutation,
 } from "../lib/api";
@@ -17,6 +18,7 @@ import {
 } from "../app/components/CatalogueState";
 import AdminCertificationsPage from "../app/admin/certifications/page";
 import NewCertificationPage from "../app/admin/certifications/new/page";
+import CertificationPage from "../app/certifications/[slug]/page";
 
 const certification = {
   id: "cert-1",
@@ -165,6 +167,52 @@ test("unknown certification slug remains a 404 API error", async () => {
   });
 });
 
+test("published questions use the requested fixed-size page and preserve answer content", async () => {
+  await withApi(async (url) => {
+    const requestUrl = url instanceof URL ? url : new URL(url.toString());
+    assert.equal(requestUrl.href, "https://catalog.example.test/api/certifications/azure-fundamentals/questions?page=2");
+    return Response.json({
+      data: [{
+        id: "question-11", type: "SINGLE_CHOICE", questionText: "Question prompt",
+        answerOptions: [{ optionKey: "A", optionText: "Supplied choice", isCorrect: true }],
+        explanationText: "Supplied explanation",
+      }],
+      meta: { page: 2, limit: 10, total: 11, totalPages: 2 },
+    });
+  }, async () => {
+    const result = await getCertificationQuestions("azure-fundamentals", 2);
+    assert.equal(result.data[0].answerOptions[0].optionText, "Supplied choice");
+    assert.equal("isCorrect" in result.data[0].answerOptions[0], false);
+    assert.deepEqual(result.meta, { page: 2, limit: 10, total: 11, totalPages: 2 });
+  });
+});
+
+test("certification detail renders the current question page and clear pagination", async () => {
+  await withApi(async (url) => {
+    const requestUrl = url instanceof URL ? url : new URL(url.toString());
+    if (requestUrl.pathname.endsWith("/questions")) {
+      return Response.json({
+        data: [{
+          id: "question-11", type: "SINGLE_CHOICE", questionText: "Current page question",
+          answerOptions: [{ optionKey: "A", optionText: "Supplied answer" }],
+          explanationText: null,
+        }],
+        meta: { page: 2, limit: 10, total: 11, totalPages: 2 },
+      });
+    }
+    return Response.json(certification);
+  }, async () => {
+    const markup = renderToStaticMarkup(await CertificationPage({
+      params: Promise.resolve({ slug: certification.slug }),
+      searchParams: Promise.resolve({ page: "2" }),
+    }));
+    assert.match(markup, /Current page question/);
+    assert.match(markup, /Page 2 sur 2 · 11 questions/);
+    assert.match(markup, /Précédent/);
+    assert.match(markup, /Copier/);
+  });
+});
+
 test("unsafe slug path segments are rejected before making an API request", async () => {
   await withApi(async () => assert.fail("A request must not be made"), async () => {
     await assert.rejects(getCertification(".."), (error) => {
@@ -192,10 +240,12 @@ test("admin mutation 403 is surfaced and never treated as success", async () => 
 });
 
 test("price formatting handles minor units without floating point precision loss", () => {
+  assert.equal(formatPrice("1000", "EUR"), "10,00 €");
   assert.equal(formatPrice("123456", "USD", "en-US"), "$1,234.56");
   assert.equal(formatPrice("90071992547409931234", "USD", "en-US"), "$900,719,925,474,099,312.34");
   assert.equal(formatPrice("1234", "JPY", "en-US"), "¥1,234");
   assert.equal(formatPrice(null, "USD"), "Non renseigné");
+  assert.equal(formatPrice("1000", "not-a-currency"), "Non renseigné");
 });
 
 test("network errors are made available to retryable screens", async () => {

@@ -10,10 +10,12 @@ export function formatPrice(
     throw new RangeError("Price must be a non-negative integer string");
   }
 
-  const formatter = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency,
-  });
+  let formatter: Intl.NumberFormat;
+  try {
+    formatter = new Intl.NumberFormat(locale, { style: "currency", currency });
+  } catch {
+    return "Non renseigné";
+  }
   const digits = formatter.resolvedOptions().maximumFractionDigits ?? 0;
   const amount = BigInt(minorUnits);
   const factor = 10n ** BigInt(digits);

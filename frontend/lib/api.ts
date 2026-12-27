@@ -25,6 +25,19 @@ export type CatalogueResult = {
   meta: CatalogueMeta;
 };
 
+export type PublicQuestion = {
+  id: string;
+  type: string;
+  questionText: string;
+  answerOptions: Array<{ optionKey: string | null; optionText: string }>;
+  explanationText: string | null;
+};
+
+export type PublicQuestionResult = {
+  data: PublicQuestion[];
+  meta: CatalogueMeta;
+};
+
 export type CatalogueQuery = {
   page?: number;
   limit?: number;
@@ -208,6 +221,44 @@ export async function getCertification(slug: string): Promise<PublicCertificatio
   }
   const record = await request(`/api/certifications/${encodeURIComponent(slug)}`);
   return publicCertification(record);
+}
+
+export async function getCertificationQuestions(slug: string, page = 1): Promise<PublicQuestionResult> {
+  if (slug === "." || slug === ".." || /[/\\]/.test(slug) || !Number.isSafeInteger(page) || page < 1) {
+    throw new ApiError("Invalid question page");
+  }
+  const result = await request(`/api/certifications/${encodeURIComponent(slug)}/questions`, {
+    params: { page },
+  });
+  if (!isRecord(result) || !Array.isArray(result.data)) {
+    throw new ApiError("The catalogue API returned invalid questions");
+  }
+  const data = result.data.map((item): PublicQuestion => {
+    if (!isRecord(item) || !Array.isArray(item.answerOptions)
+      || typeof item.id !== "string" || typeof item.type !== "string" || typeof item.questionText !== "string"
+      || (item.explanationText !== null && typeof item.explanationText !== "string")) {
+      throw new ApiError("The catalogue API returned an invalid question");
+    }
+    const answerOptions = item.answerOptions.map((option) => {
+      if (!isRecord(option)
+        || (option.optionKey !== null && typeof option.optionKey !== "string")
+        || typeof option.optionText !== "string") {
+        throw new ApiError("The catalogue API returned an invalid answer option");
+      }
+      return {
+        optionKey: option.optionKey as string | null,
+        optionText: option.optionText,
+      };
+    });
+    return {
+      id: item.id,
+      type: item.type,
+      questionText: item.questionText,
+      answerOptions,
+      explanationText: item.explanationText,
+    };
+  });
+  return { data, meta: catalogueMeta(result.meta) };
 }
 
 export async function submitAdminMutation(

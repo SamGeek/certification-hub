@@ -91,15 +91,22 @@ function normalizedLine(line: string): string {
 }
 
 function isEditorialLine(line: string): boolean {
+  const isQuestionMarker = explicitQuestionStart.test(line) || numberedQuestionStart.test(line);
+  if (!isQuestionMarker && /\bcerty\s*iq\b/i.test(line)
+    && !/premium exam material|about certyiq|placement statistics|customer testimonials|technical support/i.test(line)) {
+    return true;
+  }
   return /certyiq\.com|\bhttps?:\/\/|www\./i.test(line)
     || /^\s*(?:total\s*:\s*\d+\s+questions?|link\s*:\s*\S+|\(?[A-Z]{1,8}-\d{1,5}\)?|microsoft|developing in agentic ai systems)\s*$/i.test(line)
     || /[\w.+-]+@[\w.-]+\.[A-Z]{2,}/i.test(line);
 }
 
 function isEditorialQuestion(lines: Array<{ text: string }>): boolean {
-  return lines.some(({ text }) =>
-    /premium exam material|about certyiq|placement statistics|customer testimonials|technical support|contact (?:us|the team)|call to action|brain dumps?|exam dumps?/i.test(text),
-  );
+  return lines.some(({ text }) => {
+    const header = text.match(explicitQuestionStart) ?? text.match(numberedQuestionStart);
+    const remainder = header?.[2]?.replace(/\bcerty\s*iq\b/ig, '').trim() ?? text;
+    return /certy\s*iq|premium exam material|about certyiq|placement statistics|customer testimonials|technical support|contact (?:us|the team)|call to action|brain dumps?|exam dumps?/i.test(remainder);
+  });
 }
 
 function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {

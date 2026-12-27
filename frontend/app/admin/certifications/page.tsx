@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ApiError, searchCertifications } from "../../../lib/api";
 import type { PublicCertification } from "../../../lib/api";
+import { GlobalPricingSettings } from "../../components/GlobalPricingSettings";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export default async function AdminCertificationsPage() {
         <Link className="button" href="/admin/imports">Importer des banques PDF (local)</Link>
         <Link className="button button-secondary" href="/admin/certifications/new">Créer une certification</Link>
       </div>
+      <GlobalPricingSettings />
       <section aria-labelledby="published-heading">
         <h2 id="published-heading">Certifications publiées</h2>
         {errorMessage ? (
