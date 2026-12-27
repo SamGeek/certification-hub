@@ -39,7 +39,7 @@ describe('Certification DTO validation', () => {
     expect((await validate(dto)).map(({ property }) => property)).toContain('currency');
   });
 
-  it('rejects malformed currency and null update prices', async () => {
+  it('rejects malformed currency and accepts clearing a specific price override', async () => {
     const invalidCurrency = plainToInstance(CreateCertificationDto, {
       ...validCreate,
       currency: 'usd',
@@ -48,12 +48,11 @@ describe('Certification DTO validation', () => {
       'currency',
     );
 
-    const nullPrice = plainToInstance(UpdateCertificationDto, {
+    const clearedPrice = plainToInstance(UpdateCertificationDto, {
       completePriceMinor: null,
+      currency: null,
     });
-    expect((await validate(nullPrice)).map(({ property }) => property)).toContain(
-      'completePriceMinor',
-    );
+    expect(await validate(clearedPrice)).toHaveLength(0);
   });
 
   it('accepts only known publication states', async () => {

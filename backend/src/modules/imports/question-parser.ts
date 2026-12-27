@@ -90,6 +90,23 @@ function normalizedLine(line: string): string {
   return line.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function isEditorialLine(line: string): boolean {
+  return /^\s*(?:(?:link|contact)\s*:\s*)?(?:https?:\/\/|www\.)\S*certyiq\.com\S*\s*$/i.test(line)
+    || /^\s*contact\s+[\w.+-]+@certyiq\.com\s*$/i.test(line)
+    || /^\s*certy\s*iq\s*$/i.test(line);
+}
+
+function isEditorialQuestion(lines: Array<{ text: string }>): boolean {
+  const text = lines.map(({ text }, index) => {
+    if (index !== 0) return text.trim();
+    return (text.match(explicitQuestionStart) ?? text.match(numberedQuestionStart))?.[2]?.trim() ?? text.trim();
+  });
+  return (text.some((line) => /^about\s+certy\s*iq\s*$/i.test(line))
+      && text.some((line) => /^premium exam material\s*$/i.test(line)))
+    || (text.some((line) => /^(?:get|buy|purchase|download)\b.*\b(?:exam|brain)\s+dumps?\b/i.test(line))
+      && text.some((line) => /^call to action\s*:\s*(?:purchase|buy|download|visit)\b/i.test(line)));
+}
+
 function isPageCounter(line: string, pageNumber: number, isEdge: boolean): boolean {
   if (/^\s*(?:page|p\.?)\s*\d+(?:\s*(?:of|sur|\/)\s*\d+)?\s*$/i.test(line)) return true;
   return isEdge && /^\s*\d{1,4}\s*$/.test(line) && Number(line.trim()) === pageNumber;
@@ -118,14 +135,28 @@ function documentLines(pages: SourcePage[]): Array<{ text: string; page: number 
   }
 
   const lines: Array<{ text: string; page: number }> = [];
+  let inQuestion = false;
+  let afterAnswer = false;
   for (const page of orderedPages) {
     const pageLines = page.text.split(/\r?\n/);
     const nonEmptyIndexes = pageLines.flatMap((line, index) => line.trim() ? [index] : []);
     const edgeIndexes = new Set([...nonEmptyIndexes.slice(0, 2), ...nonEmptyIndexes.slice(-2)]);
     for (let index = 0; index < pageLines.length; index += 1) {
       const text = pageLines[index];
-      if (repeatedEdgeLines.has(normalizedLine(text))
-        || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))) continue;
+      const questionContent = explicitQuestionStart.test(text) || numberedQuestionStart.test(text)
+        || optionLine.test(text) || answerLine.test(text) || explanationLine.test(text);
+      if (explicitQuestionStart.test(text)
+        || (numberedQuestionStart.test(text) && (!inQuestion || afterAnswer))) {
+        inQuestion = true;
+        afterAnswer = false;
+      } else if (answerLine.test(text)) {
+        afterAnswer = true;
+      } else if (explanationLine.test(text)) {
+        afterAnswer = false;
+      }
+      if ((!questionContent && edgeIndexes.has(index) && repeatedEdgeLines.has(normalizedLine(text)))
+        || isPageCounter(text, page.pageNumber, edgeIndexes.has(index))
+        || (edgeIndexes.has(index) && (!inQuestion || afterAnswer) && isEditorialLine(text))) continue;
       lines.push({ text, page: page.pageNumber });
     }
     lines.push({ text: '', page: page.pageNumber });
@@ -139,6 +170,7 @@ function isNumberedQuestionBoundary(
   candidateIndex: number,
 ): boolean {
   const previousLines = lines.slice(previousStart, candidateIndex).map(({ text }) => text);
+  if (isEditorialQuestion(lines.slice(previousStart, candidateIndex))) return true;
   if (previousLines.some((line) => answerLine.test(line) || explanationLine.test(line))) return true;
   return previousLines.some((line) => {
     const option = line.match(optionLine);
@@ -164,6 +196,8 @@ export function parseDocumentQuestions(pages: SourcePage[]): ParsedQuestion[] {
     && lines.slice(0, starts[0]).some((line) => line.text.trim());
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i], end = starts[i + 1] ?? lines.length;
+    const questionLines = lines.slice(start, end);
+    if (isEditorialQuestion(questionLines)) continue;
     const header = lines[start].text.match(explicitQuestionStart) ?? lines[start].text.match(numberedQuestionStart);
     const headerText = header?.[2]?.trim();
     const body = [...(headerText && !/^certyiq$/i.test(headerText) ? [headerText] : []), ...lines.slice(start + 1, end).map((line) => line.text)];

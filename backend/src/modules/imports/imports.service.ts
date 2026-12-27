@@ -248,8 +248,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async listImportGroups() {
+  async listImportGroups(certificationId?: string) {
     const groups = await this.prisma.importGroup.findMany({
+      where: certificationId ? { contentPackage: { certificationId } } : undefined,
       include: {
         contentPackage: {
           select: {
@@ -385,90 +386,118 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async deleteImportGroup(groupId: string, actorId: string): Promise<{ id: string; status: 'DELETED' }> {
-    const initial = await this.prisma.importGroup.findUnique({
-      where: { id: groupId },
-      select: { contentPackage: { select: { certificationId: true } } },
+  async listOrphanPackages(certificationId: string) {
+    return this.prisma.contentPackage.findMany({
+      where: { certificationId, importGroups: { none: {} } },
+      select: {
+        id: true,
+        versionLabel: true,
+        status: true,
+        createdAt: true,
+        _count: { select: { documents: true, questions: true } },
+      },
+      orderBy: { createdAt: 'desc' },
     });
-    if (!initial) throw new NotFoundException('Import batch not found');
+  }
 
-    const certificationId = initial.contentPackage.certificationId;
+  async deleteOrphanPackage(packageId: string, actorId: string): Promise<{ id: string; status: 'DELETED' }> {
+    return this.deleteContentPackage(packageId, actorId, undefined, true);
+  }
+
+  async deleteImportGroup(groupId: string, actorId: string): Promise<{ id: string; status: 'DELETED' }> {
+    const group = await this.prisma.importGroup.findUnique({
+      where: { id: groupId },
+      select: { contentPackageId: true },
+    });
+    if (!group) throw new NotFoundException('Import batch not found');
+    await this.deleteContentPackage(group.contentPackageId, actorId, groupId);
+    return { id: groupId, status: 'DELETED' };
+  }
+
+  private async deleteContentPackage(
+    packageId: string,
+    actorId: string,
+    requestedGroupId?: string,
+    requireOrphan = false,
+  ): Promise<{ id: string; status: 'DELETED' }> {
+    const initial = await this.prisma.contentPackage.findUnique({
+      where: { id: packageId },
+      select: { certificationId: true },
+    });
+    if (!initial) throw new NotFoundException('Content package not found');
+
     const deletion = await this.prisma.$transaction(async (tx) => {
-      await this.lockCertification(tx, certificationId);
-      await tx.$queryRaw`SELECT id FROM import_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
-      const group = await tx.importGroup.findUnique({
-        where: { id: groupId },
-        include: {
-          contentPackage: { select: { id: true, status: true } },
-          batches: {
+      await this.lockCertification(tx, initial.certificationId);
+      await tx.$queryRaw`SELECT id FROM import_groups WHERE content_package_id = ${packageId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      const packageRecord = await tx.contentPackage.findUnique({
+        where: { id: packageId },
+        select: {
+          id: true,
+          certificationId: true,
+          status: true,
+          documents: {
+            select: { blobKey: true, importBatches: { select: { id: true, status: true } } },
+          },
+          importGroups: { select: { id: true } },
+          questions: {
             select: {
               id: true,
-              status: true,
-              sourceDocument: {
-                select: {
-                  id: true,
-                  blobKey: true,
-                  importBatches: { select: { importGroupId: true } },
-                },
-              },
+              isPublished: true,
+              reviewStatus: true,
+              freeSelections: { select: { id: true } },
+              sessionQuestions: { select: { id: true } },
             },
+          },
+          _count: {
+            select: { orders: true, entitlements: true, practiceSessions: true, examSessions: true, pdfExports: true },
           },
         },
       });
-      if (!group) throw new NotFoundException('Import batch not found');
-      if (['APPROVED', 'PUBLISHED', 'SUPERSEDED'].includes(group.contentPackage.status)) {
-        throw new ConflictException('This import belongs to an approved or published version and cannot be deleted');
+      if (!packageRecord) throw new NotFoundException('Content package not found');
+      if (requestedGroupId) {
+        const group = await tx.importGroup.findUnique({
+          where: { id: requestedGroupId },
+          select: { contentPackageId: true },
+        });
+        if (!group || group.contentPackageId !== packageId) throw new NotFoundException('Import batch not found');
       }
-      if (group.batches.some((batch) => batch.status === 'PROCESSING')) {
+      if (requireOrphan && packageRecord.importGroups.length > 0) {
+        throw new ConflictException('This version has an import group and is not orphaned');
+      }
+      if (['APPROVED', 'PUBLISHED', 'SUPERSEDED'].includes(packageRecord.status)) {
+        throw new ConflictException('This approved or published version cannot be deleted');
+      }
+      const batches = packageRecord.documents.flatMap((document) => document.importBatches);
+      if (batches.some((batch) => batch.status === 'PROCESSING')) {
         throw new ConflictException('Wait for active PDF processing to finish, then retry the deletion');
       }
-      const batchIds = group.batches.map((batch) => batch.id);
-      if (batchIds.length) {
-        const protectedQuestion = await tx.dumpQuestion.findFirst({
-          where: {
-            importBatchId: { in: batchIds },
-            OR: [
-              { isPublished: true },
-              { reviewStatus: 'APPROVED' },
-              { freeSelections: { some: {} } },
-              { sessionQuestions: { some: {} } },
-            ],
-          },
-          select: { id: true },
-        });
-        if (protectedQuestion) {
-          throw new ConflictException('This import contains published or referenced questions and cannot be deleted');
-        }
+      if (Object.values(packageRecord._count).some((count) => count > 0)) {
+        throw new ConflictException('This version is referenced by an order, entitlement, session or export and cannot be deleted');
       }
-      if (!group.deletionRequestedAt) {
-        await tx.importGroup.update({
-          where: { id: groupId },
+      if (packageRecord.questions.some((question) => question.isPublished
+        || question.reviewStatus === 'APPROVED'
+        || question.freeSelections.length > 0
+        || question.sessionQuestions.length > 0)) {
+        throw new ConflictException('This version contains published or referenced questions and cannot be deleted');
+      }
+
+      if (packageRecord.importGroups.length) {
+        await tx.importGroup.updateMany({
+          where: { contentPackageId: packageId },
           data: { deletionRequestedAt: new Date() },
         });
       }
-      const documents = new Map<string, { blobKey: string; exclusivelyOwned: boolean }>();
-      for (const batch of group.batches) {
-        if (!documents.has(batch.sourceDocument.id)) {
-          documents.set(batch.sourceDocument.id, {
-            blobKey: batch.sourceDocument.blobKey,
-            exclusivelyOwned: batch.sourceDocument.importBatches
-              .every((reference) => reference.importGroupId === groupId),
-          });
-        }
-      }
+      await tx.contentPackage.update({ where: { id: packageId }, data: { status: 'REJECTED' } });
       return {
-        packageId: group.contentPackage.id,
-        batchIds,
-        documents: [...documents.entries()].map(([id, document]) => ({ id, ...document })),
+        batchIds: batches.map((batch) => batch.id),
+        documents: packageRecord.documents.map((document) => document.blobKey),
+        groupIds: packageRecord.importGroups.map((group) => group.id),
       };
     });
 
     try {
-      for (const document of deletion.documents) {
-        if (document.exclusivelyOwned) {
-          await fs.rm(privateDocumentPath(document.blobKey), { force: true });
-        }
-      }
+      await Promise.all(deletion.documents.map((blobKey) => fs.rm(privateDocumentPath(blobKey), { force: true })));
       const staging = join(privateStorageRoot(), 'staging');
       let stagedFiles: string[];
       try {
@@ -481,56 +510,34 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         .filter((filename) => deletion.batchIds.some((batchId) => filename.startsWith(`${batchId}-`)))
         .map((filename) => fs.rm(join(staging, filename), { force: true, recursive: true })));
     } catch (error) {
-      this.logger.error(`Import group ${groupId} storage cleanup is pending`, error);
+      this.logger.error(`Content package ${packageId} storage cleanup is pending`, error);
       throw new ServiceUnavailableException('Deletion is pending because private files could not be cleaned up. Retry the deletion.');
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await this.lockCertification(tx, certificationId);
-      await tx.$queryRaw`SELECT id FROM import_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
-      const current = await tx.importGroup.findUnique({
-        where: { id: groupId },
-        select: {
-          deletionRequestedAt: true,
-          contentPackageId: true,
-          batches: { select: { id: true } },
-        },
+      await this.lockCertification(tx, initial.certificationId);
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${packageId}::uuid FOR UPDATE`;
+      const current = await tx.contentPackage.findUnique({
+        where: { id: packageId },
+        select: { status: true, importGroups: { select: { id: true } } },
       });
       if (!current) return;
-      if (!current.deletionRequestedAt) {
-        throw new ConflictException('Import group deletion is no longer pending');
+      if (current.status !== 'REJECTED' || current.importGroups.some((group) => !deletion.groupIds.includes(group.id))) {
+        throw new ConflictException('Version deletion is no longer pending');
       }
-      const currentBatchIds = current.batches.map((batch) => batch.id);
-      await tx.dumpQuestion.deleteMany({ where: { importBatchId: { in: currentBatchIds } } });
-      await tx.importGroup.delete({ where: { id: groupId } });
-      const exclusivelyOwnedDocumentIds = deletion.documents
-        .filter((document) => document.exclusivelyOwned)
-        .map((document) => document.id);
-      if (exclusivelyOwnedDocumentIds.length) {
-        await tx.sourceDocument.deleteMany({
-          where: { id: { in: exclusivelyOwnedDocumentIds }, importBatches: { none: {} } },
-        });
-      }
-      const remainingBatches = await tx.importBatch.count({
-        where: { contentPackageId: current.contentPackageId },
-      });
-      if (remainingBatches === 0) {
-        await tx.contentPackage.updateMany({
-          where: { id: current.contentPackageId, status: { in: ['IMPORTING', 'IN_REVIEW'] } },
-          data: { status: 'DRAFT' },
-        });
-      }
+      await tx.dumpQuestion.deleteMany({ where: { contentPackageId: packageId } });
+      await tx.contentPackage.delete({ where: { id: packageId } });
       await tx.auditEvent.create({
         data: {
           actorUserId: actorId,
-          action: 'IMPORT_GROUP_DELETED',
-          entityType: 'IMPORT_GROUP',
-          entityId: groupId,
-          metadata: { fileCount: deletion.batchIds.length },
+          action: requestedGroupId ? 'IMPORT_GROUP_DELETED' : 'ORPHAN_PACKAGE_DELETED',
+          entityType: requestedGroupId ? 'IMPORT_GROUP' : 'CONTENT_PACKAGE',
+          entityId: requestedGroupId ?? packageId,
+          metadata: { packageId, batchCount: deletion.batchIds.length },
         },
       });
     });
-    return { id: groupId, status: 'DELETED' };
+    return { id: requestedGroupId ?? packageId, status: 'DELETED' };
   }
 
   async retryImportGroup(groupId: string) {
@@ -954,7 +961,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
               { importGroup: { is: { deletionRequestedAt: null } } },
             ],
           },
-          select: { id: true, importGroupId: true },
+          select: { id: true, importGroupId: true, sourceDocument: { select: { contentPackageId: true } } },
           orderBy: { createdAt: 'asc' },
         });
         if (!candidate) return null;
@@ -966,6 +973,12 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           });
           if (!group || group.deletionRequestedAt) return null;
         }
+        await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${candidate.sourceDocument.contentPackageId}::uuid FOR UPDATE`;
+        const contentPackage = await tx.contentPackage.findUnique({
+          where: { id: candidate.sourceDocument.contentPackageId },
+          select: { status: true },
+        });
+        if (!contentPackage || contentPackage.status === 'REJECTED') return null;
         const claimed = await tx.importBatch.updateMany({
           where: { id: candidate.id, status: 'QUEUED' },
           data: { status: 'PROCESSING', startedAt: new Date(), completedAt: null, errorSummary: null },

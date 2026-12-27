@@ -22,6 +22,7 @@ import type {
   ImportQuestion,
   ReviewQuestionInput,
 } from "../../lib/admin-imports";
+import { QuestionCopyButton } from "./QuestionCopyButton";
 
 type EditableQuestion = ImportQuestion & {
   localKey: string;
@@ -60,6 +61,7 @@ export function AdminImportWorkspace() {
   const [packages, setPackages] = useState<AdminPackage[]>([]);
   const [groups, setGroups] = useState<ImportGroupSummary[]>([]);
   const [selectedCertificationId, setSelectedCertificationId] = useState("");
+  const [importFilterCertificationId, setImportFilterCertificationId] = useState("");
   const [selectedPackageId, setSelectedPackageId] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [versionLabel, setVersionLabel] = useState("");
@@ -75,11 +77,34 @@ export function AdminImportWorkspace() {
   const uploading = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const confirmedDeletedGroupIds = useRef(new Set<string>());
+  const groupRequestId = useRef(0);
 
   const refreshGroups = useCallback(async () => {
-    const records = await listImportGroups();
-    setGroups(records.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
-  }, []);
+    const requestId = ++groupRequestId.current;
+    const records = await listImportGroups(importFilterCertificationId || undefined);
+    if (requestId === groupRequestId.current) {
+      setGroups(records.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
+    }
+  }, [importFilterCertificationId]);
+
+  async function filterImportGroups(certificationId: string) {
+    setImportFilterCertificationId(certificationId);
+    setSelectedGroupId("");
+    setBatch(null);
+    setQuestions([]);
+    const requestId = ++groupRequestId.current;
+    setError("");
+    try {
+      const records = await listImportGroups(certificationId || undefined);
+      if (requestId === groupRequestId.current) {
+        setGroups(records.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
+      }
+    } catch (cause) {
+      if (requestId === groupRequestId.current) {
+        setError(cause instanceof Error ? cause.message : "Impossible de filtrer les lots.");
+      }
+    }
+  }
 
   const openGroup = useCallback(async (groupId: string) => {
     setSelectedGroupId(groupId);
@@ -101,16 +126,19 @@ export function AdminImportWorkspace() {
 
   useEffect(() => {
     let active = true;
+    const requestId = ++groupRequestId.current;
     Promise.all([listImportCertifications(), listImportGroups()])
       .then(([records, batches]) => {
-        if (!active) return;
+        if (!active || requestId !== groupRequestId.current) return;
         setVersionLabel((current) => current || proposeVersionLabel());
         setCertifications(records);
         setGroups(batches.filter((group) => !confirmedDeletedGroupIds.current.has(group.id)));
         if (records[0]) setSelectedCertificationId(records[0].id);
       })
       .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Impossible de charger les lots.");
+        if (active && requestId === groupRequestId.current) {
+          setError(cause instanceof Error ? cause.message : "Impossible de charger les lots.");
+        }
       });
     return () => { active = false; };
   }, []);
@@ -263,7 +291,7 @@ export function AdminImportWorkspace() {
 
   async function handleDelete(group: ImportGroupSummary) {
     const action = group.deletionPending ? "Reprendre le nettoyage" : "Supprimer définitivement";
-    if (!window.confirm(`${action} le lot de ${group.certification.name} · ${group.contentPackage.versionLabel} ? La suppression sera refusée si des questions sont déjà publiées ou référencées.`)) return;
+    if (!window.confirm(`${action} la version ${group.contentPackage.versionLabel} de ${group.certification.name}, avec tous ses lots, questions et fichiers ? La suppression sera refusée si cette version est publiée ou référencée.`)) return;
     setBusy(true);
     setError("");
     try {
@@ -275,7 +303,7 @@ export function AdminImportWorkspace() {
         setBatch(null);
         setQuestions([]);
       }
-      setNotice("Le lot et ses fichiers privés ont été supprimés.");
+      setNotice("La version, ses lots, questions et fichiers privés ont été supprimés.");
       await refreshGroups().catch(() => undefined);
     } catch (cause) {
       setError(cause instanceof Error
@@ -401,9 +429,20 @@ export function AdminImportWorkspace() {
       <section className="import-panel" aria-labelledby="batches-heading">
         <div className="section-heading">
           <h2 id="batches-heading">Lots d’importation</h2>
-          <button className="button-secondary" type="button" onClick={() => void refreshGroups().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Échec du rafraîchissement."))}>
-            Actualiser
-          </button>
+          <div className="admin-actions">
+            <label>
+              Certification
+              <select value={importFilterCertificationId} onChange={(event) => void filterImportGroups(event.target.value)}>
+                <option value="">Toutes les certifications</option>
+                {certifications.map((certification) => (
+                  <option key={certification.id} value={certification.id}>{certification.name} · {certification.code}</option>
+                ))}
+              </select>
+            </label>
+            <button className="button-secondary" type="button" onClick={() => void refreshGroups().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Échec du rafraîchissement."))}>
+              Actualiser
+            </button>
+          </div>
         </div>
         {groups.length === 0 ? <p>Aucun lot pour le moment.</p> : (
           <ul className="batch-list">
@@ -547,6 +586,7 @@ export function AdminImportWorkspace() {
                     <h4>
                       Question · {question.sourceFilename ?? "nouvelle question"} · page {question.sourcePageNumber}
                     </h4>
+                    <QuestionCopyButton question={question} />
                     <label>
                       Décision
                       <select

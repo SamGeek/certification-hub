@@ -221,6 +221,14 @@ export function listImportPackages(certificationId: string): Promise<AdminPackag
   return request(`/packages?certificationId=${encodeURIComponent(certificationId)}`);
 }
 
+export function listOrphanPackages(certificationId: string): Promise<AdminPackage[]> {
+  return request(`/certifications/${encodeURIComponent(certificationId)}/orphan-packages`);
+}
+
+export function deleteOrphanPackage(packageId: string): Promise<{ id: string; status: string }> {
+  return request(`/packages/${encodeURIComponent(packageId)}`, { method: "DELETE" });
+}
+
 export function createImportPackage(input: {
   certificationId: string;
   versionLabel: string;
@@ -241,8 +249,9 @@ export function uploadImportFiles(packageId: string, files: File[]): Promise<{
   });
 }
 
-export function listImportGroups(): Promise<ImportGroupSummary[]> {
-  return request("/batches");
+export function listImportGroups(certificationId?: string): Promise<ImportGroupSummary[]> {
+  const query = certificationId ? `?certificationId=${encodeURIComponent(certificationId)}` : "";
+  return request(`/batches${query}`);
 }
 
 export function getImportGroup(groupId: string): Promise<ImportGroupDetails> {

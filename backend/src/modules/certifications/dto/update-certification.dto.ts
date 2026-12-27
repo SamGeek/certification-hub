@@ -46,18 +46,17 @@ export class UpdateCertificationDto {
   @Max(2147483647)
   freeQuestionQuota?: number;
 
-  @ValidateIf((_dto, value) => value !== undefined)
+  @ValidateIf((_dto, value) => value !== undefined && value !== null)
   @IsString()
   @Matches(/^(0|[1-9]\d{0,18})$/)
-  completePriceMinor?: string;
+  completePriceMinor?: string | null;
 
   @ValidateIf(
-    (dto: UpdateCertificationDto) =>
-      dto.completePriceMinor !== undefined || dto.currency !== undefined,
+    (_dto: UpdateCertificationDto, value) => value !== undefined && value !== null,
   )
   @IsString()
   @Matches(/^[A-Z]{3}$/)
-  currency?: string;
+  currency?: string | null;
 
   @ValidateIf((_dto, value) => value !== undefined)
   @IsIn(Object.values(AvailabilityMode))

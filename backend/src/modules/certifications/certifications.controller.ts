@@ -25,6 +25,11 @@ export class CertificationsController {
     return this.certificationsService.findPublic(query);
   }
 
+  @Get(':slug/questions')
+  findPublicQuestions(@Param('slug') slug: string, @Query('page') page?: string) {
+    return this.certificationsService.findPublicQuestions(slug, page);
+  }
+
   @Get(':slug')
   findPublicBySlug(@Param('slug') slug: string) {
     return this.certificationsService.findPublicBySlug(slug);
