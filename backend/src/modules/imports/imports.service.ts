@@ -869,7 +869,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     if (!parsedQuestions.length && pages.length) pages[0].warningCodes.push('NO_RECOGNIZED_QUESTION_MARKERS');
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw\`SELECT id FROM content_packages WHERE id = \${batch.contentPackageId}::uuid FOR UPDATE\`;
+      await tx.$queryRaw`SELECT id FROM content_packages WHERE id = ${batch.contentPackageId}::uuid FOR UPDATE`;
       const maxOrder = await tx.dumpQuestion.aggregate({
         where: { contentPackageId: batch.contentPackageId },
         _max: { displayOrder: true },
